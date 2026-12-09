@@ -1,0 +1,8 @@
+{
+  "name": "GRAUTOMOBILE",
+  "description": "Plateforme automobile professionnelle de vente, d'achat, d'alertes prix et de synchronisation multi-appareils des favoris via un compte sécurisé (Better Auth + Neon PostgreSQL).",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

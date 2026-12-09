@@ -1,0 +1,53 @@
+-- GRAUTOMOBILE — schéma applicatif (Neon / PostgreSQL)
+--
+-- Les tables d'authentification (`user`, `session`, `account`, `verification`)
+-- sont créées par Better Auth lui-même, via son API de migration :
+--   node node_modules/tsx/dist/cli.mjs scripts/migrate-auth.ts
+-- Better Auth 1.7 utilise des colonnes camelCase entre guillemets ; ne pas les
+-- redéfinir ici, sous peine de provoquer un SCHEMA_MISMATCH au démarrage.
+--
+-- Ce fichier ne contient donc que les tables propres à l'application.
+
+-- Favoris synchronisés, rattachés au compte (remplace la collection Firestore
+-- user_favorites : plus de collection publique, plus de code d'appairage).
+CREATE TABLE IF NOT EXISTS account_favorites (
+  user_id      TEXT PRIMARY KEY REFERENCES "user"(id) ON DELETE CASCADE,
+  favorite_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+  updated_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Données du catalogue et de la messagerie, sorties de data/db.json.
+-- Une ligne JSONB par élément, avec sa position d'affichage : le serveur relit
+-- ces tables à chaque démarrage, donc un redéploiement ne perd rien.
+-- Le serveur crée aussi ces tables lui-même au démarrage (CREATE TABLE IF NOT
+-- EXISTS), ce qui rend cette migration facultative mais utile pour un contrôle.
+CREATE TABLE IF NOT EXISTS app_vehicles (
+  id         TEXT PRIMARY KEY,
+  position   INTEGER NOT NULL DEFAULT 0,
+  data       JSONB NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS app_conversations (
+  id         TEXT PRIMARY KEY,
+  position   INTEGER NOT NULL DEFAULT 0,
+  data       JSONB NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS app_messages (
+  id              TEXT PRIMARY KEY,
+  conversation_id TEXT NOT NULL,
+  position        INTEGER NOT NULL DEFAULT 0,
+  data            JSONB NOT NULL,
+  updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS app_messages_conversation_idx ON app_messages (conversation_id);
+
+CREATE TABLE IF NOT EXISTS app_faqs (
+  id         TEXT PRIMARY KEY,
+  position   INTEGER NOT NULL DEFAULT 0,
+  data       JSONB NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);

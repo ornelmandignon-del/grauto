@@ -1,0 +1,11 @@
+node_modules/
+build/
+dist/
+coverage/
+.DS_Store
+*.log
+.env*
+!.env.example
+
+# Données d'exécution : recréées au démarrage, jamais versionnées.
+/data/

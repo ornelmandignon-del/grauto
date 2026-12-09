@@ -1,0 +1,465 @@
+import React, { useEffect, useState } from 'react';
+import { motion, AnimatePresence } from 'motion/react';
+import {
+  X,
+  Cloud,
+  Mail,
+  Lock,
+  User as UserIcon,
+  RefreshCw,
+  LogOut,
+  Check,
+  ShieldCheck,
+  AlertCircle,
+} from 'lucide-react';
+import { authClient, useAccountSession, requestPasswordResetEmail, resendVerificationEmail } from '../lib/authClient';
+import { fetchAccountFavorites } from '../services/accountFavorites';
+import { passwordResetRedirectUrl } from '../utils/passwordResetLink';
+
+interface AccountModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  favoritesCount: number;
+  onTriggerManualSync: () => Promise<void>;
+  isSyncingRemote?: boolean;
+  /** Remplace les favoris locaux par ceux du compte après connexion. */
+  onRemoteFavorites: (favoriteIds: string[]) => void;
+}
+
+function translateAuthError(message?: string): string {
+  const text = (message || '').toLowerCase();
+  if (text.includes('invalid email or password')) return 'E-mail ou mot de passe incorrect.';
+  if (text.includes('already exists') || text.includes('user already')) return 'Un compte existe déjà avec cet e-mail.';
+  if (text.includes('password') && text.includes('length'))
+    return 'Le mot de passe doit contenir au moins 8 caractères.';
+  if (text.includes('invalid email')) return 'Adresse e-mail invalide.';
+  if (text.includes('rate') || text.includes('too many')) return 'Trop de tentatives. Réessayez dans une minute.';
+  return 'Une erreur est survenue. Réessayez.';
+}
+
+export const AccountModal: React.FC<AccountModalProps> = ({
+  isOpen,
+  onClose,
+  favoritesCount,
+  onTriggerManualSync,
+  isSyncingRemote = false,
+  onRemoteFavorites,
+}) => {
+  const { data: session, isPending } = useAccountSession();
+
+  const [mode, setMode] = useState<'signin' | 'signup' | 'forgot'>('signin');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [name, setName] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [signedInNotice, setSignedInNotice] = useState<string | null>(null);
+  const [resetRequestMessage, setResetRequestMessage] = useState<string | null>(null);
+  const [verificationMessage, setVerificationMessage] = useState<string | null>(null);
+  const [unverifiedEmail, setUnverifiedEmail] = useState<string | null>(null);
+  const [mailStatus, setMailStatus] = useState<{ configured: boolean; issue: string | null } | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) {
+      setError(null);
+      setPassword('');
+      setSignedInNotice(null);
+      setResetRequestMessage(null);
+      setVerificationMessage(null);
+      setUnverifiedEmail(null);
+      setMode('signin');
+    }
+  }, [isOpen]);
+
+  // L'envoi d'e-mails peut ne pas être configuré : on le dit avant la demande.
+  useEffect(() => {
+    if (!isOpen || mode !== 'forgot' || mailStatus) return;
+    let cancelled = false;
+
+    fetch('/api/account/mail-status')
+      .then((response) => (response.ok ? response.json() : null))
+      .then((data) => {
+        if (cancelled || !data) return;
+        setMailStatus({ configured: Boolean(data.configured), issue: data.issue ?? null });
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, mode, mailStatus]);
+
+  const handleSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setError(null);
+    setResetRequestMessage(null);
+    setBusy(true);
+
+    if (mode === 'forgot') {
+      // Sans fournisseur d'e-mail, ne pas promettre un envoi qui n'aura pas lieu.
+      if (mailStatus && mailStatus.configured === false) {
+        setError(
+          mailStatus.issue ||
+            "Envoi d'e-mails non configuré : la réinitialisation par e-mail est indisponible. Contactez le support.",
+        );
+        setBusy(false);
+        return;
+      }
+      try {
+        const response = await requestPasswordResetEmail(
+          email.trim(),
+          passwordResetRedirectUrl(window.location.origin),
+        );
+        if (response?.error) {
+          setError(response.error.message || 'Envoi impossible. Réessayez plus tard.');
+          return;
+        }
+        setResetRequestMessage(
+          `Si un compte existe pour ${email.trim()}, un e-mail de réinitialisation vient d'être envoyé. Le lien est valable 1 heure.`,
+        );
+      } catch {
+        setError('Envoi impossible. Vérifiez votre réseau et réessayez.');
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+
+    try {
+      const result =
+        mode === 'signin'
+          ? await authClient.signIn.email({ email: email.trim(), password })
+          : await authClient.signUp.email({
+              email: email.trim(),
+              password,
+              name: name.trim() || email.trim().split('@')[0],
+            });
+
+      if (result?.error) {
+        const message = result.error.message || '';
+        if (/not verified/i.test(message)) {
+          setUnverifiedEmail(email.trim());
+          setError(
+            'Confirmez votre adresse e-mail avant de vous connecter. Vous pouvez recevoir un nouveau lien ci-dessous.',
+          );
+        } else {
+          setError(translateAuthError(message));
+        }
+        return;
+      }
+
+      const remote = await fetchAccountFavorites();
+      if (remote.status === 'ok') {
+        onRemoteFavorites(remote.data);
+        setSignedInNotice(`Connecté. ${remote.data.length} favori(s) récupéré(s) depuis votre compte.`);
+      } else if (mode === 'signup') {
+        // Compte créé sans session : la confirmation d'adresse est demandée.
+        setUnverifiedEmail(email.trim());
+        setVerificationMessage(
+          `Compte créé. Un e-mail de confirmation a été envoyé à ${email.trim()}. Ouvrez-le pour activer votre compte.`,
+        );
+        setMode('signin');
+      }
+      setPassword('');
+    } catch {
+      setError('Connexion impossible. Vérifiez votre réseau et réessayez.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleResendVerification = async () => {
+    const target = (unverifiedEmail || session?.user?.email || email).trim();
+    if (!target) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const response = await resendVerificationEmail(target, `${window.location.origin}/`);
+      if (response?.error) {
+        setError(response.error.message || 'Envoi impossible. Réessayez plus tard.');
+        return;
+      }
+      setVerificationMessage(`Nouvel e-mail de confirmation envoyé à ${target}.`);
+    } catch {
+      setError('Envoi impossible. Vérifiez votre réseau et réessayez.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    setBusy(true);
+    try {
+      await authClient.signOut({});
+      setSignedInNotice(null);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <AnimatePresence>
+      {isOpen && (
+        <div
+          id="account-modal-backdrop"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/65 backdrop-blur-xs"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) onClose();
+          }}
+        >
+          <motion.div
+            id="account-modal-container"
+            initial={{ opacity: 0, scale: 0.95, y: 15 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.95, y: 10 }}
+            transition={{ duration: 0.2 }}
+            className="bg-white rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden flex flex-col max-h-[90vh]"
+          >
+            <div className="flex items-start justify-between gap-3 p-5 bg-slate-50">
+              <div className="flex items-center gap-3">
+                <div className="p-2 rounded-xl bg-slate-900 text-amber-400">
+                  <Cloud className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="font-extrabold text-slate-900">Mon compte</h3>
+                  <p className="text-xs text-slate-500">Synchronisez vos favoris entre vos appareils</p>
+                </div>
+              </div>
+              <button
+                onClick={onClose}
+                className="text-slate-400 hover:text-slate-700 p-1 rounded-lg"
+                aria-label="Fermer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-5">
+              {isPending ? (
+                <p className="text-sm text-slate-500">Vérification de la session…</p>
+              ) : session?.user ? (
+                <div className="space-y-4">
+                  <div className="rounded-xl p-4">
+                    <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                      <UserIcon className="w-4 h-4 text-slate-400" />
+                      {session.user.name || 'Compte'}
+                    </div>
+                    <p className="text-xs text-slate-500 mt-1">{session.user.email}</p>
+                    <p className="text-xs text-slate-500 mt-2">{favoritesCount} favori(s) sur cet appareil</p>
+                  </div>
+
+                  {session.user.emailVerified === false && (
+                    <div className="rounded-xl bg-amber-50 p-3 space-y-2">
+                      <p className="flex items-start gap-2 text-xs text-amber-800">
+                        <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                        Cette adresse e-mail n'est pas encore confirmée. Ouvrez l'e-mail de confirmation pour la
+                        valider.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={handleResendVerification}
+                        disabled={busy}
+                        className="w-full text-amber-900 text-xs font-bold disabled:opacity-60"
+                      >
+                        Renvoyer l'e-mail de confirmation
+                      </button>
+                    </div>
+                  )}
+
+                  {signedInNotice && (
+                    <p className="flex items-start gap-2 text-xs text-emerald-700 bg-emerald-50 rounded-xl p-3">
+                      <Check className="w-4 h-4 shrink-0 mt-0.5" />
+                      {signedInNotice}
+                    </p>
+                  )}
+
+                  <button
+                    onClick={onTriggerManualSync}
+                    disabled={isSyncingRemote || busy}
+                    className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 text-white text-sm font-bold hover:bg-slate-800 disabled:opacity-60"
+                  >
+                    <RefreshCw className={`w-4 h-4 ${isSyncingRemote ? 'animate-spin' : ''}`} />
+                    {isSyncingRemote ? 'Synchronisation…' : 'Synchroniser maintenant'}
+                  </button>
+
+                  <button
+                    onClick={handleSignOut}
+                    disabled={busy}
+                    className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-slate-700 text-sm font-bold hover:bg-slate-50 disabled:opacity-60"
+                  >
+                    <LogOut className="w-4 h-4" />
+                    Se déconnecter
+                  </button>
+
+                  <p className="flex items-start gap-2 text-[11px] text-slate-500">
+                    <ShieldCheck className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                    Vos favoris sont stockés dans votre compte sur notre base PostgreSQL. Aucun service tiers de
+                    synchronisation n'est utilisé.
+                  </p>
+                </div>
+              ) : (
+                <form onSubmit={handleSubmit} className="space-y-3">
+                  {mode !== 'forgot' && (
+                    <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100">
+                      {(['signin', 'signup'] as const).map((value) => (
+                        <button
+                          key={value}
+                          type="button"
+                          onClick={() => {
+                            setMode(value);
+                            setError(null);
+                          }}
+                          className={`px-3 py-2 rounded-lg text-xs font-bold transition ${
+                            mode === value ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'
+                          }`}
+                        >
+                          {value === 'signin' ? 'Connexion' : 'Créer un compte'}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {mode === 'signup' && (
+                    <label className="block">
+                      <span className="text-xs font-bold text-slate-700">Nom</span>
+                      <div className="mt-1 flex items-center gap-2 rounded-xl px-3 py-2">
+                        <UserIcon className="w-4 h-4 text-slate-400" />
+                        <input
+                          type="text"
+                          value={name}
+                          onChange={(e) => setName(e.target.value)}
+                          autoComplete="name"
+                          placeholder="Votre nom"
+                          className="w-full text-sm outline-none"
+                        />
+                      </div>
+                    </label>
+                  )}
+
+                  <label className="block">
+                    <span className="text-xs font-bold text-slate-700">E-mail</span>
+                    <div className="mt-1 flex items-center gap-2 rounded-xl px-3 py-2">
+                      <Mail className="w-4 h-4 text-slate-400" />
+                      <input
+                        type="email required"
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        autoComplete="email"
+                        placeholder="vous@exemple.fr"
+                        className="w-full text-sm outline-none"
+                      />
+                    </div>
+                  </label>
+
+                  {mode !== 'forgot' && (
+                    <label className="block">
+                      <span className="text-xs font-bold text-slate-700">Mot de passe</span>
+                      <div className="mt-1 flex items-center gap-2 rounded-xl px-3 py-2">
+                        <Lock className="w-4 h-4 text-slate-400" />
+                        <input
+                          type="password required"
+                          minLength={8}
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                          autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
+                          placeholder="8 caractères minimum"
+                          className="w-full text-sm outline-none"
+                        />
+                      </div>
+                    </label>
+                  )}
+
+                  {mode === 'signin' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMode('forgot');
+                        setError(null);
+                        setResetRequestMessage(null);
+                      }}
+                      className="text-xs font-bold text-slate-500 hover:text-slate-800 underline underline-offset-2"
+                    >
+                      Mot de passe oublié ?
+                    </button>
+                  )}
+
+                  {mode === 'forgot' && mailStatus && !mailStatus.configured && (
+                    <p className="flex items-start gap-2 text-xs text-amber-800 bg-amber-50 rounded-xl p-3">
+                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                      L'envoi d'e-mails n'est pas configuré sur ce serveur :{' '}
+                      {mailStatus.issue || "demandez à l'administrateur de le configurer."}
+                    </p>
+                  )}
+
+                  {resetRequestMessage && (
+                    <p className="flex items-start gap-2 text-xs text-emerald-700 bg-emerald-50 rounded-xl p-3">
+                      <Check className="w-4 h-4 shrink-0 mt-0.5" />
+                      {resetRequestMessage}
+                    </p>
+                  )}
+
+                  {verificationMessage && (
+                    <p className="flex items-start gap-2 text-xs text-emerald-700 bg-emerald-50 rounded-xl p-3">
+                      <Check className="w-4 h-4 shrink-0 mt-0.5" />
+                      {verificationMessage}
+                    </p>
+                  )}
+
+                  {unverifiedEmail && (
+                    <button
+                      type="button"
+                      onClick={handleResendVerification}
+                      disabled={busy}
+                      className="w-full px-4 py-2 rounded-xl text-slate-700 text-xs font-bold hover:bg-slate-50 disabled:opacity-60"
+                    >
+                      Renvoyer l'e-mail de confirmation
+                    </button>
+                  )}
+
+                  {error && (
+                    <p className="flex items-start gap-2 text-xs text-red-700 bg-red-50 rounded-xl p-3">
+                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                      {error}
+                    </p>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={busy || (mode === 'forgot' && mailStatus !== null && !mailStatus.configured)}
+                    className="w-full px-4 py-2.5 rounded-xl bg-slate-900 text-white text-sm font-bold hover:bg-slate-800 disabled:opacity-60"
+                  >
+                    {busy
+                      ? 'En cours…'
+                      : mode === 'forgot'
+                        ? 'Envoyer le lien'
+                        : mode === 'signin'
+                          ? 'Se connecter'
+                          : 'Créer mon compte'}
+                  </button>
+
+                  {mode === 'forgot' ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMode('signin');
+                        setError(null);
+                        setResetRequestMessage(null);
+                      }}
+                      className="w-full text-xs font-bold text-slate-500 hover:text-slate-700"
+                    >
+                      Retour à la connexion
+                    </button>
+                  ) : (
+                    <p className="text-[11px] text-slate-500">
+                      Sans compte, vos favoris restent enregistrés uniquement sur cet appareil.
+                    </p>
+                  )}
+                </form>
+              )}
+            </div>
+          </motion.div>
+        </div>
+      )}
+    </AnimatePresence>
+  );
+};

@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>GRAUTOMOBILE — Maquette fiche véhicule</title>
+<style>
+  :root{
+    --slate-50:#f8fafc; --slate-100:#f1f5f9; --slate-200:#e2e8f0; --slate-300:#cbd5e1;
+    --slate-400:#94a3b8; --slate-500:#64748b; --slate-600:#475569; --slate-700:#334155;
+    --slate-900:#0f172a; --slate-950:#020617; --amber-50:#fffbeb; --amber-200:#fde68a;
+    --amber-500:#f59e0b; --amber-600:#d97706; --amber-800:#92400e;
+    --emerald-50:#ecfdf5; --emerald-200:#a7f3d0; --emerald-600:#059669; --emerald-700:#047857;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:#e9edf3;font-family:'Inter','Segoe UI',Arial,Helvetica,sans-serif;color:var(--slate-900);padding:28px}
+  h1.title{margin:0 0 6px;font-size:22px;letter-spacing:-.3px}
+  p.sub{margin:0 0 24px;color:var(--slate-500);font-size:13px}
+  .frames{display:flex;gap:28px;align-items:flex-start;flex-wrap:wrap}
+  .frame-desktop{width:1150px;background:#fff;border-radius:22px;border:1px solid var(--slate-200);box-shadow:0 24px 60px rgba(15,23,42,.12);overflow:hidden}
+  .frame-phone{width:392px;background:#fff;border-radius:36px;border:10px solid #0f172a;box-shadow:0 24px 60px rgba(15,23,42,.18);overflow:hidden}
+  .lbl{font-size:11px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:#64748b;margin:0 0 10px}
+  /* ---------- desktop chrome ---------- */
+  .topbar{display:flex;justify-content:space-between;align-items:center;padding:14px 22px;border-bottom:1px solid var(--slate-200);background:#fff}
+  .crumb{display:flex;align-items:center;gap:10px;min-width:0}
+  .iconbtn{width:34px;height:34px;border-radius:12px;border:1px solid var(--slate-200);background:var(--slate-100);display:flex;align-items:center;justify-content:center;color:var(--slate-700);font-size:15px}
+  .eyebrow{font-size:10px;font-weight:800;letter-spacing:.13em;text-transform:uppercase;color:var(--slate-500)}
+  .ttl{font-size:16px;font-weight:800;margin:2px 0 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .pills{display:flex;gap:6px;align-items:center}
+  .pill{font-size:10px;font-weight:800;padding:3px 8px;border-radius:7px;border:1px solid}
+  .pill.ok{color:var(--emerald-700);background:var(--emerald-50);border-color:var(--emerald-200)}
+  .pill.neutral{color:var(--slate-700);background:var(--slate-100);border-color:var(--slate-200)}
+  .actions{display:flex;gap:8px;align-items:center}
+  .dark{background:var(--slate-900);color:#fff;border-color:var(--slate-900)}
+  .body{display:grid;grid-template-columns:1fr 348px;gap:26px;padding:22px}
+  .gallery{position:relative;border-radius:18px;overflow:hidden;border:1px solid var(--slate-200);height:340px;background:#0f172a}
+  .gallery img{width:100%;height:100%;object-fit:cover;display:block}
+  .galnav{position:absolute;top:50%;transform:translateY(-50%);width:36px;height:36px;border-radius:999px;background:rgba(15,23,42,.72);color:#fff;display:flex;align-items:center;justify-content:center;font-size:16px;backdrop-filter:blur(4px)}
+  .galnav.l{left:12px} .galnav.r{right:12px}
+  .counter{position:absolute;right:12px;bottom:12px;background:rgba(15,23,42,.78);color:#fff;font-size:11px;font-weight:700;padding:4px 10px;border-radius:999px}
+  .badges{position:absolute;left:12px;bottom:12px;display:flex;gap:6px}
+  .thumbs{display:flex;gap:8px;margin-top:10px}
+  .thumb{width:78px;height:52px;border-radius:10px;overflow:hidden;border:2px solid var(--slate-200);opacity:.65}
+  .thumb.on{border-color:var(--slate-900);opacity:1}
+  .thumb img{width:100%;height:100%;object-fit:cover}
+  .tabs{display:flex;gap:18px;border-bottom:1px solid var(--slate-200);margin:24px 0 0;font-size:12.5px;font-weight:800}
+  .tab{padding:0 0 10px;color:var(--slate-500)}
+  .tab.on{color:var(--slate-950);border-bottom:2px solid var(--slate-900)}
+  .card{border:1px solid var(--slate-200);background:#fff;border-radius:16px;padding:18px}
+  .card.soft{background:var(--slate-50)}
+  .secttl{font-size:13px;font-weight:800;margin:0 0 12px}
+  .specs{display:grid;grid-template-columns:repeat(4,1fr);gap:9px}
+  .spec{background:var(--slate-50);border:1px solid var(--slate-200);border-radius:12px;padding:10px}
+  .spec span{display:block;font-size:9.5px;text-transform:uppercase;letter-spacing:.06em;color:var(--slate-500);font-weight:700}
+  .spec strong{font-size:12.5px}
+  .desc{font-size:12.5px;line-height:1.65;color:var(--slate-700);margin:10px 0 0}
+  .chips{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+  .chip{display:flex;gap:8px;align-items:center;font-size:12px;color:var(--slate-800);background:#fff;border:1px solid var(--slate-200);border-radius:10px;padding:9px 10px}
+  .dot{width:14px;height:14px;border-radius:999px;background:var(--emerald-50);border:1px solid var(--emerald-200);color:var(--emerald-700);font-size:9px;display:flex;align-items:center;justify-content:center;font-weight:900}
+  /* ---------- sidebar ---------- */
+  .side{display:flex;flex-direction:column;gap:12px;position:sticky;top:0}
+  .price{font-size:34px;font-weight:900;letter-spacing:-1px;margin:0}
+  .old{font-size:15px;color:var(--slate-400);text-decoration:line-through;font-weight:700;margin-left:8px}
+  .tagrow{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+  .btn{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;border-radius:12px;padding:12px;font-size:12.5px;font-weight:800;border:1px solid transparent;cursor:default}
+  .btn.dark{background:var(--slate-900);color:#fff}
+  .btn.ghost{background:#fff;color:var(--slate-900);border-color:var(--slate-300)}
+  .btn.amber{background:var(--amber-50);color:var(--amber-800);border-color:var(--amber-200)}
+  .btn.soft{background:var(--slate-100);color:var(--slate-700);border-color:var(--slate-200)}
+  .row2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .monthly{margin-top:2px;border:1px solid var(--slate-200);border-radius:12px;background:var(--slate-50);padding:12px}
+  .monthly span{font-size:10px;text-transform:uppercase;letter-spacing:.07em;color:var(--slate-500);font-weight:800}
+  .monthly strong{display:block;font-size:19px;margin-top:2px}
+  .trust{display:flex;gap:9px;align-items:flex-start;font-size:11.5px;color:var(--slate-600);line-height:1.45}
+  .trust b{color:var(--slate-900);display:block;font-size:12px}
+  .seller{display:flex;gap:10px;align-items:center}
+  .seller img{width:42px;height:42px;border-radius:12px;object-fit:cover}
+  .similar{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+  .simcard{border:1px solid var(--slate-200);border-radius:14px;overflow:hidden;background:#fff}
+  .simcard img{width:100%;height:92px;object-fit:cover}
+  .simcard .in{padding:9px 10px}
+  .simcard h4{margin:0;font-size:11.5px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .simcard .p{font-size:12px;font-weight:900;margin-top:4px}
+  .hr{height:1px;background:var(--slate-200);margin:2px 0}
+  /* ---------- phone ---------- */
+  .p-top{display:flex;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid var(--slate-200)}
+  .p-body{padding:12px 14px 0}
+  .p-gallery{position:relative;border-radius:14px;overflow:hidden;height:210px;border:1px solid var(--slate-200)}
+  .p-gallery img{width:100%;height:100%;object-fit:cover}
+  .p-price{font-size:26px;font-weight:900;margin:14px 0 0;letter-spacing:-.6px}
+  .p-cards{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}
+  .p-spec{background:var(--slate-50);border:1px solid var(--slate-200);border-radius:11px;padding:9px}
+  .p-spec span{display:block;font-size:9px;text-transform:uppercase;color:var(--slate-500);font-weight:800}
+  .p-spec strong{font-size:11.5px}
+  .p-bar{position:sticky;bottom:0;background:#fff;border-top:1px solid var(--slate-200);padding:12px 14px;display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:14px}
+  .p-tabs{display:flex;gap:14px;font-size:11px;font-weight:800;border-bottom:1px solid var(--slate-200);margin-top:14px;overflow:hidden}
+  .p-tab{padding-bottom:8px;color:var(--slate-500);white-space:nowrap}
+  .p-tab.on{color:var(--slate-950);border-bottom:2px solid var(--slate-900)}
+  .note{font-size:11px;color:var(--slate-500);margin:14px 0 0}
+</style>
+</head>
+<body>
+  <h1 class="title">GRAUTOMOBILE — fiche véhicule (maquette)</h1>
+  <p class="sub">Galerie à gauche, décision à droite. Sur mobile, le prix et les actions suivent tout de suite la photo.</p>
+  <div class="frames">
+
+    <!-- ================= DESKTOP ================= -->
+    <section>
+      <p class="lbl">Desktop — 1150 px</p>
+      <div class="frame-desktop">
+        <div class="topbar">
+          <div class="crumb">
+            <div class="iconbtn">←</div>
+            <div style="min-width:0">
+              <div class="eyebrow">Porsche • Coupé</div>
+              <div class="ttl">911 Carrera S (992) — Pack Sport Chrono</div>
+            </div>
+            <div class="pills">
+              <span class="pill ok">✓ Vérifié</span>
+              <span class="pill neutral">Expert inspecté</span>
+            </div>
+          </div>
+          <div class="actions">
+            <div class="iconbtn">♡</div>
+            <div class="iconbtn">⤴</div>
+            <div class="iconbtn">QR</div>
+            <div class="iconbtn dark">✕</div>
+          </div>
+        </div>
+
+        <div class="body">
+          <!-- left -->
+          <div>
+            <div class="gallery">
+              <img src="https://images.unsplash.com/photo-1503376780353-7e6692767b70?auto=format&fit=crop&w=1400&q=80" alt="" />
+              <div class="galnav l">‹</div><div class="galnav r">›</div>
+              <div class="counter">Photo 1 / 4</div>
+              <div class="badges"><span class="pill ok">✓ Histovec validé</span><span class="pill neutral">Garantie 12 mois</span></div>
+            </div>
+            <div class="thumbs">
+              <div class="thumb on"><img src="https://images.unsplash.com/photo-1503376780353-7e6692767b70?auto=format&fit=crop&w=300&q=80" alt="" /></div>
+              <div class="thumb"><img src="https://images.unsplash.com/photo-1494905998402-395d579af36f?auto=format&fit=crop&w=300&q=80" alt="" /></div>
+              <div class="thumb"><img src="https://images.unsplash.com/photo-1502877338535-766e1452684a?auto=format&fit=crop&w=300&q=80" alt="" /></div>
+              <div class="thumb"><img src="https://images.unsplash.com/photo-1544636331-e26879cd4d9b?auto=format&fit=crop&w=300&q=80" alt="" /></div>
+            </div>
+
+            <div class="tabs">
+              <div class="tab on">Fiche technique</div>
+              <div class="tab">Financement</div>
+              <div class="tab">Documents (4)</div>
+              <div class="tab">Historique &amp; cote</div>
+            </div>
+
+            <div style="margin-top:18px">
+              <div class="card soft">
+                <h3 class="secttl">Caractéristiques</h3>
+                <div class="specs">
+                  <div class="spec"><span>Année</span><strong>2022</strong></div>
+                  <div class="spec"><span>Kilométrage</span><strong>18 500 km</strong></div>
+                  <div class="spec"><span>Puissance</span><strong>450 ch</strong></div>
+                  <div class="spec"><span>Carburant</span><strong>Essence</strong></div>
+                  <div class="spec"><span>Boîte</span><strong>Automatique</strong></div>
+                  <div class="spec"><span>Couleur</span><strong>Gris GT</strong></div>
+                  <div class="spec"><span>Garantie</span><strong>12 mois</strong></div>
+                  <div class="spec"><span>VIN</span><strong style="font-family:monospace">WP0ZZZ99…</strong></div>
+                </div>
+                <p class="desc">Première main française, entretien Porsche Centre, pack Sport Chrono, échappement sport, sièges baquets 18 positions. Historique complet fourni.</p>
+              </div>
+
+              <div class="card" style="margin-top:12px">
+                <h3 class="secttl">Équipements &amp; options</h3>
+                <div class="chips">
+                  <div class="chip"><span class="dot">✓</span>Pack Sport Chrono</div>
+                  <div class="chip"><span class="dot">✓</span>Échappement sport</div>
+                  <div class="chip"><span class="dot">✓</span>Toit ouvrant</div>
+                  <div class="chip"><span class="dot">✓</span>Caméra 360°</div>
+                </div>
+              </div>
+
+              <h3 class="secttl" style="margin-top:22px">Véhicules similaires</h3>
+              <div class="similar">
+                <div class="simcard"><img src="https://images.unsplash.com/photo-1544636331-e26879cd4d9b?auto=format&fit=crop&w=400&q=80" alt="" /><div class="in"><h4>Audi RS6 Avant</h4><div class="p">128 000 €</div></div></div>
+                <div class="simcard"><img src="https://images.unsplash.com/photo-1555215695-3004980ad54e?auto=format&fit=crop&w=400&q=80" alt="" /><div class="in"><h4>BMW M4 Competition</h4><div class="p">98 500 €</div></div></div>
+                <div class="simcard"><img src="https://images.unsplash.com/photo-1618843479313-40f8afb4b4d8?auto=format&fit=crop&w=400&q=80" alt="" /><div class="in"><h4>Mercedes-AMG GT</h4><div class="p">112 000 €</div></div></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- right -->
+          <aside class="side">
+            <div class="card">
+              <div style="display:flex;align-items:baseline;flex-wrap:wrap">
+                <p class="price">134 900 €</p><span class="old">142 000 €</span>
+              </div>
+              <div class="tagrow">
+                <span class="pill ok">Prix négociable</span>
+                <span class="pill neutral">4 % sous la cote</span>
+              </div>
+              <div style="margin-top:14px;display:flex;flex-direction:column;gap:8px">
+                <div class="btn dark">💬 Chatter en direct</div>
+                <div class="row2">
+                  <div class="btn ghost">📞 Appeler</div>
+                  <div class="btn ghost">QR</div>
+                </div>
+                <div class="btn amber">Payer en 4X sans frais</div>
+                <div class="btn soft">Télécharger la fiche PDF</div>
+              </div>
+              <div class="monthly">
+                <span>Mensualité estimée</span>
+                <strong>2 097 € / mois</strong>
+                <div style="font-size:10.5px;color:#64748b">Apport 26 980 € · 60 mois · TAEG 4,9 %</div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="seller">
+                <img src="https://images.unsplash.com/photo-1560250097-0b93528c311a?auto=format&fit=crop&w=120&q=80" alt="" />
+                <div>
+                  <div style="font-size:13px;font-weight:800">Auto Prestige Paris ✓</div>
+                  <div style="font-size:11px;color:#64748b">Paris 8e · Répond en ~10 min</div>
+                  <div style="font-size:11px;color:#b45309;font-weight:800">★ 4.9 (42 avis)</div>
+                </div>
+              </div>
+              <div class="hr" style="margin:14px 0"></div>
+              <div style="display:flex;flex-direction:column;gap:10px">
+                <div class="trust"><span class="dot">✓</span><span><b>Annonce vérifiée</b>Identité et documents contrôlés</span></div>
+                <div class="trust"><span class="dot">✓</span><span><b>110 points contrôlés</b>Rapport d'expertise du 12/09/2026</span></div>
+                <div class="trust"><span class="dot">✓</span><span><b>14 jours satisfait ou remboursé</b>Essai jusqu'à 1 000 km</span></div>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= MOBILE ================= -->
+    <section>
+      <p class="lbl">Mobile — 392 px</p>
+      <div class="frame-phone">
+        <div class="p-top">
+          <div class="iconbtn">←</div>
+          <div style="flex:1;min-width:0">
+            <div class="eyebrow" style="font-size:9px">Porsche • Coupé</div>
+            <div style="font-size:12.5px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">911 Carrera S (992)</div>
+          </div>
+          <div class="iconbtn">♡</div>
+        </div>
+
+        <div class="p-body">
+          <div class="p-gallery">
+            <img src="https://images.unsplash.com/photo-1503376780353-7e6692767b70?auto=format&fit=crop&w=800&q=80" alt="" />
+            <div class="counter">1 / 4</div>
+            <div class="badges"><span class="pill ok">✓ Vérifié</span></div>
+          </div>
+
+          <p class="p-price">134 900 €</p>
+          <div class="tagrow"><span class="pill ok">Négociable</span><span class="pill neutral">4 % sous la cote</span></div>
+
+          <div style="margin-top:12px;display:flex;flex-direction:column;gap:8px">
+            <div class="btn dark">💬 Chatter en direct</div>
+            <div class="row2"><div class="btn ghost">📞 Appeler</div><div class="btn ghost">Partager</div></div>
+          </div>
+
+          <div class="p-tabs">
+            <div class="p-tab on">Fiche technique</div>
+            <div class="p-tab">Financement</div>
+            <div class="p-tab">Documents</div>
+          </div>
+
+          <div class="p-cards">
+            <div class="p-spec"><span>Année</span><strong>2022</strong></div>
+            <div class="p-spec"><span>Km</span><strong>18 500 km</strong></div>
+            <div class="p-spec"><span>Puissance</span><strong>450 ch</strong></div>
+            <div class="p-spec"><span>Boîte</span><strong>Auto</strong></div>
+            <div class="p-spec"><span>Carburant</span><strong>Essence</strong></div>
+            <div class="p-spec"><span>Garantie</span><strong>12 mois</strong></div>
+          </div>
+
+          <div class="p-bar">
+            <div>
+              <div style="font-size:9px;text-transform:uppercase;color:#64748b;font-weight:800">Prix</div>
+              <div style="font-size:16px;font-weight:900">134 900 €</div>
+            </div>
+            <div class="btn dark" style="width:auto;padding:11px 18px">Contacter</div>
+          </div>
+          <p class="note">Barre d'action collée en bas : le prix et le contact restent visibles pendant la lecture.</p>
+        </div>
+      </div>
+    </section>
+  </div>
+</body>
+</html>
