@@ -2,17 +2,9 @@ import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   X,
-  Plus,
   Upload,
   Wand2,
-  CheckCircle,
   Car,
-  DollarSign,
-  MapPin,
-  FileText,
-  Video,
-  ShieldCheck,
-  AlertCircle,
 } from 'lucide-react';
 import { Vehicle, FuelType, TransmissionType, CategoryType, VehicleCondition, Role } from '../types';
 import { VehiclePriceEstimatorCard } from './VehiclePriceEstimatorCard';
@@ -39,13 +31,13 @@ export const CreateListingModal: React.FC<CreateListingModalProps> = ({
   const [year, setYear] = useState<number | ''>(2023);
   const [mileage, setMileage] = useState<number | ''>(14000);
   const [price, setPrice] = useState<number | ''>(189000);
-  const [negotiable, setNegotiable] = useState(true);
-  const [condition, setCondition] = useState<VehicleCondition>('Occasion');
-  const [category, setCategory] = useState<CategoryType>('Coupé');
+  const [negotiable] = useState(true);
+  const [condition] = useState<VehicleCondition>('Occasion');
+  const [category] = useState<CategoryType>('Coupé');
   const [fuel, setFuel] = useState<FuelType>('Essence');
   const [transmission, setTransmission] = useState<TransmissionType>('Automatique');
   const [powerHP, setPowerHP] = useState<number | ''>(510);
-  const [color, setColor] = useState('Bleu Requin / Pack Carbon');
+  const [color] = useState('Bleu Requin / Pack Carbon');
   const [city, setCity] = useState('Paris');
   const [region, setRegion] = useState('Île-de-France');
   const [description, setDescription] = useState('');

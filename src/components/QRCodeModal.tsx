@@ -1,6 +1,6 @@
 import React from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { X, QrCode, Smartphone, ExternalLink, Download } from 'lucide-react';
+import { X, QrCode, Smartphone } from 'lucide-react';
 import { Vehicle } from '../types';
 import { buildVehicleDeepLink } from '../utils/vehicleDeepLink';
 

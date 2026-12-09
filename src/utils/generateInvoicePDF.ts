@@ -16,7 +16,7 @@ export interface InvoiceBuyerDetails {
 
 export function generateVehicleInvoice(
   vehicle: Vehicle,
-  currency: Currency = 'EUR',
+  _currency: Currency = 'EUR',
   buyerDetails?: InvoiceBuyerDetails,
 ) {
   // Phase 0 : le parcours de commande est désactivé. Aucune facture ne doit être

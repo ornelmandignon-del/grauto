@@ -7,6 +7,8 @@ import {
   MapPin,
   Calendar,
   Gauge,
+  Fuel,
+  Cog,
   Zap,
   ArrowUpRight,
   MessageCircle,
@@ -186,15 +188,28 @@ export const VehicleCard: React.FC<VehicleCardProps> = ({
               </span>
             </div>
 
-            {/* Key Specs Pills */}
-            <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-600 font-normal">
-              <span className="bg-slate-100 px-2 py-0.5 rounded-md font-medium">{vehicle.specs.year}</span>
-              <span className="bg-slate-100 px-2 py-0.5 rounded-md">
+            {/* Key Specs — icône + valeur, sans boîte */}
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-600 font-normal">
+              <span className="inline-flex items-center gap-1">
+                <Calendar className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                {vehicle.specs.year}
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <Gauge className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                 {(vehicle.specs?.mileage ?? 0).toLocaleString()} km
               </span>
-              <span className="bg-slate-100 px-2 py-0.5 rounded-md">{vehicle.specs.fuel}</span>
-              <span className="bg-slate-100 px-2 py-0.5 rounded-md">{vehicle.specs.transmission}</span>
-              <span className="bg-slate-100 px-2 py-0.5 rounded-md text-slate-700">{vehicle.specs.powerHP} ch</span>
+              <span className="inline-flex items-center gap-1">
+                <Fuel className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                {vehicle.specs.fuel}
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <Cog className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                {vehicle.specs.transmission}
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <Zap className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                {vehicle.specs.powerHP} ch
+              </span>
             </div>
 
             {/* AI Rationale mini tag */}
@@ -374,14 +389,24 @@ export const VehicleCard: React.FC<VehicleCardProps> = ({
             </h4>
           </div>
 
-          {/* Key Specs Pills */}
-          <div className="flex flex-wrap items-center gap-1.5 mt-2 text-[10px] text-slate-600 font-normal">
-            <span className="bg-slate-100 px-2 py-0.5 rounded-md">{vehicle.specs.year}</span>
-            <span className="bg-slate-100 px-2 py-0.5 rounded-md">
+          {/* Key Specs — icône + valeur, sans boîte */}
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 mt-2 text-[10px] text-slate-600 font-normal">
+            <span className="inline-flex items-center gap-1">
+              <Calendar className="w-3 h-3 text-slate-400 shrink-0" />
+              {vehicle.specs.year}
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <Gauge className="w-3 h-3 text-slate-400 shrink-0" />
               {(vehicle.specs?.mileage ?? 0).toLocaleString()} km
             </span>
-            <span className="bg-slate-100 px-2 py-0.5 rounded-md">{vehicle.specs.fuel}</span>
-            <span className="bg-slate-100 px-2 py-0.5 rounded-md text-slate-700">{vehicle.specs.powerHP} ch</span>
+            <span className="inline-flex items-center gap-1">
+              <Fuel className="w-3 h-3 text-slate-400 shrink-0" />
+              {vehicle.specs.fuel}
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <Zap className="w-3 h-3 text-slate-400 shrink-0" />
+              {vehicle.specs.powerHP} ch
+            </span>
           </div>
 
           {/* AI Rationale mini tag */}

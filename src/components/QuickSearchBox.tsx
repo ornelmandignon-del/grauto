@@ -4,8 +4,6 @@ import {
   MapPin,
   SlidersHorizontal,
   RotateCcw,
-  ShieldCheck,
-  Bell,
   X,
   Check,
   Car,
@@ -33,7 +31,6 @@ interface QuickSearchBoxProps {
   onSearch: () => void;
   onReset: () => void;
   onSelectVehicle?: (vehicle: Vehicle) => void;
-  onOpenCreateSearchAlert?: () => void;
   totalResults: number;
 }
 
@@ -87,7 +84,6 @@ export const QuickSearchBox: React.FC<QuickSearchBoxProps> = ({
   onSearch,
   onReset,
   onSelectVehicle,
-  onOpenCreateSearchAlert,
   totalResults,
 }) => {
   const dict = DICTIONARY[language];
@@ -938,7 +934,6 @@ export const QuickSearchBox: React.FC<QuickSearchBoxProps> = ({
             {/* Categories Checklist */}
             <div className="grid grid-cols-1 gap-1.5 pt-1">
               {CATEGORIES.map((cat) => {
-                const isChecked = selectedCategoriesArray.includes(cat) || selectedCategoriesArray.length === 0;
                 const count = getCategoryCount(cat);
                 const IconComponent = getCategorySidebarIcon(cat);
 

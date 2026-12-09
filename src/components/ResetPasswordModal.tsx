@@ -18,13 +18,6 @@ export const ResetPasswordModal: React.FC<ResetPasswordModalProps> = ({ token, o
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
 
-  const reset = () => {
-    setPassword('');
-    setConfirmation('');
-    setError(null);
-    setDone(false);
-  };
-
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!token) return;

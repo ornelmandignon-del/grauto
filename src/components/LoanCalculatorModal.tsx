@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { X, Calculator, DollarSign, CheckCircle2 } from 'lucide-react';
+import { X, Calculator } from 'lucide-react';
 import { Currency } from '../types';
 import { formatPrice, calculateMonthlyPayment } from '../utils/formatters';
 

@@ -9,7 +9,11 @@ import { consumeRateLimit } from './rateLimit';
 import {
   ensureAppTables,
   readAppData,
-  writeAppData,
+  importAppData,
+  indexAppData,
+  diffAppData,
+  writeAppDataChanges,
+  type AppDataIndex,
   type AppDataSnapshot
 } from './db/appData';
 import { mailConfigured, mailConfigurationIssue } from './mailer';
@@ -170,7 +174,7 @@ let vehiclesStore: Vehicle[] = [...INITIAL_VEHICLES];
 let conversationsStore: ChatConversation[] = [...INITIAL_CONVERSATIONS];
 let messagesStore: Record<string, ChatMessage[]> = JSON.parse(JSON.stringify(INITIAL_MESSAGES));
 let favoritesStore: Set<string> = new Set(['veh-001', 'veh-003']);
-let reportsStore: { vehicleId: string; reason: string; userEmail?: string; timestamp: string }[] = [];
+let reportsStore: { id: string; vehicleId: string; reason: string; userEmail?: string; timestamp: string }[] = [];
 
 // Price Alerts & Alert Notifications Stores
 let alertsStore: PriceAlert[] = [
@@ -470,19 +474,12 @@ const SEED_USER_INTERESTS: Record<string, UserInterestRecord> = {
 
 let userInterestsStore: Record<string, UserInterestRecord> = { ...SEED_USER_INTERESTS };
 
-// ==================== PERSISTENCE (POSTGRES + JSON LOCAL) ====================
-// Véhicules, conversations, messages et FAQ vivent dans PostgreSQL : les données
-// survivent à un redéploiement. `data/db.json` garde les collections pas encore
-// migrées (favoris, alertes, abonnés, catégories, rapports, centres d'intérêt)
-// et sert de source d'import au premier démarrage.
+// ==================== PERSISTENCE (POSTGRES) ====================
+// Toutes les données d'exécution vivent dans PostgreSQL. `data/db.json` n'est
+// plus écrit : il sert une seule fois, au premier démarrage, de source d'import,
+// et peut ensuite être supprimé du disque.
 const DATA_DIR = path.join(process.cwd(), 'data');
 const DB_FILE = path.join(DATA_DIR, 'db.json');
-
-function ensureDataDir() {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-  }
-}
 
 /** Photo des collections stockées dans Postgres. */
 function appDataSnapshot(): AppDataSnapshot {
@@ -490,60 +487,69 @@ function appDataSnapshot(): AppDataSnapshot {
     vehicles: vehiclesStore,
     conversations: conversationsStore,
     messages: messagesStore,
-    faqs: faqsStore
+    faqs: faqsStore,
+    records: {
+      favorites: Array.from(favoritesStore, id => ({ id })),
+      alerts: alertsStore,
+      alertNotifications: alertNotificationsStore,
+      subscribers: newsletterSubscribersStore,
+      categories: categoriesStore,
+      reports: reportsStore,
+      userInterests: Object.entries(userInterestsStore).map(([id, record]) => ({ ...record, id }))
+    }
   };
 }
 
-/**
- * Écrit le fichier local. Sans Postgres, il garde tout (développement et tests
- * hors ligne) ; avec Postgres, véhicules, conversations, messages et FAQ n'y
- * figurent plus.
- */
-function writeJsonFile(withAppData: boolean) {
-  ensureDataDir();
-  const payload: Record<string, unknown> = {
-    favorites: Array.from(favoritesStore),
-    alerts: alertsStore,
-    alertNotifications: alertNotificationsStore,
-    subscribers: newsletterSubscribersStore,
-    categories: categoriesStore,
-    reports: reportsStore,
-    userInterests: userInterestsStore,
-    updatedAt: new Date().toISOString()
-  };
-  if (withAppData) {
-    payload.vehicles = vehiclesStore;
-    payload.conversations = conversationsStore;
-    payload.messages = messagesStore;
-    payload.faqs = faqsStore;
-  }
-  fs.writeFileSync(DB_FILE, JSON.stringify(payload, null, 2), 'utf-8');
-}
-
-// Les écritures Postgres passent l'une après l'autre : pas de course entre deux
-// sauvegardes rapprochées, et la dernière photo gagne.
+// Les écritures Postgres passent l'une après l'autre dans ce processus, et ne
+// portent que sur les lignes modifiées : deux serveurs qui tournent ensemble ne
+// s'effacent donc plus mutuellement les données.
 let pendingAppDataWrite: Promise<void> = Promise.resolve();
+/** Dernier état écrit en base par ce processus ; `null` avant la première écriture. */
+let savedAppData: AppDataIndex | null = null;
 
 function saveDatabase() {
-  try {
-    writeJsonFile(!pool);
-  } catch (err) {
-    console.error('[Database Persistence] Error writing to db.json:', err);
-  }
-
+  // Sans Postgres, les données restent en mémoire seulement.
   if (!pool) return;
-  const snapshot = appDataSnapshot();
+  const db = pool;
   pendingAppDataWrite = pendingAppDataWrite
-    .then(() => writeAppData(pool, snapshot))
+    .then(async () => {
+      // La comparaison se fait au moment d'écrire, sur la photo la plus récente.
+      const { index, changes } = diffAppData(savedAppData, appDataSnapshot());
+      if (!changes) return;
+      await writeAppDataChanges(db, changes);
+      savedAppData = index;
+    })
     .catch((err) => {
       console.error('[Postgres] Écriture des données applicatives impossible :', err);
     });
 }
 
+/** Reprend en mémoire les collections lues depuis Postgres. */
+function applyAppData(snapshot: AppDataSnapshot) {
+  vehiclesStore = snapshot.vehicles;
+  conversationsStore = snapshot.conversations;
+  messagesStore = snapshot.messages;
+  faqsStore = snapshot.faqs as unknown as FAQItem[];
+
+  // Une collection absente de la base n'a pas encore été importée : on garde
+  // celle chargée depuis `data/db.json`, elle sera écrite juste après.
+  const records = snapshot.records;
+  if (records.favorites) favoritesStore = new Set(records.favorites.map(record => record.id));
+  if (records.alerts) alertsStore = records.alerts as PriceAlert[];
+  if (records.alertNotifications) alertNotificationsStore = records.alertNotifications as AlertNotification[];
+  if (records.subscribers) newsletterSubscribersStore = records.subscribers as NewsletterSubscriber[];
+  if (records.categories) categoriesStore = records.categories as CategoryItem[];
+  if (records.reports) reportsStore = records.reports as typeof reportsStore;
+  if (records.userInterests) {
+    userInterestsStore = Object.fromEntries(
+      records.userInterests.map(record => [record.id, record as unknown as UserInterestRecord])
+    );
+  }
+}
+
 /** Charge `data/db.json` s'il existe. Renvoie faux quand il manque. */
 function loadJsonFile(): boolean {
   try {
-    ensureDataDir();
     if (!fs.existsSync(DB_FILE)) return false;
     const content = fs.readFileSync(DB_FILE, 'utf-8');
     const data = JSON.parse(content);
@@ -556,11 +562,14 @@ function loadJsonFile(): boolean {
     if (Array.isArray(data.subscribers)) newsletterSubscribersStore = data.subscribers;
     if (Array.isArray(data.faqs)) faqsStore = data.faqs;
     if (Array.isArray(data.categories)) categoriesStore = data.categories;
-    if (Array.isArray(data.reports)) reportsStore = data.reports;
+    // Les anciens signalements n'avaient pas d'identifiant : on leur en donne un.
+    if (Array.isArray(data.reports)) {
+      reportsStore = data.reports.map((report: object, index: number) => ({ id: `report-ancien-${index}`, ...report }));
+    }
     if (data.userInterests && typeof data.userInterests === 'object' && Object.keys(data.userInterests).length > 0) {
       userInterestsStore = { ...SEED_USER_INTERESTS, ...data.userInterests };
     }
-    console.log(`[Database Persistence] Loaded real backend data (${vehiclesStore.length} vehicles, ${Object.keys(userInterestsStore).length} interest profiles).`);
+    console.log(`[Database Persistence] data/db.json chargé pour l'import (${vehiclesStore.length} véhicules, ${Object.keys(userInterestsStore).length} profils d'intérêt).`);
     return true;
   } catch (err) {
     console.error('[Database Persistence] Error reading db.json:', err);
@@ -569,36 +578,41 @@ function loadJsonFile(): boolean {
 }
 
 async function loadDatabase() {
-  const fromFile = loadJsonFile();
+  loadJsonFile();
 
   if (!pool) {
-    console.log('[Database Persistence] Postgres non configuré : données locales (data/db.json).');
-    if (!fromFile) saveDatabase();
+    console.log('[Database Persistence] Postgres non configuré : données en mémoire seulement.');
     return;
   }
 
+  const db = pool;
   try {
-    await ensureAppTables(pool);
-    const stored = await readAppData(pool);
-    if (stored) {
-      vehiclesStore = stored.vehicles;
-      conversationsStore = stored.conversations;
-      messagesStore = stored.messages;
-      faqsStore = stored.faqs as unknown as FAQItem[];
-      console.log(
-        `[Postgres] Données chargées : ${vehiclesStore.length} véhicules, ${conversationsStore.length} conversations, ${faqsStore.length} FAQ.`
-      );
-    } else {
-      await writeAppData(pool, appDataSnapshot());
-      console.log(
-        `[Postgres] Import initial depuis data/db.json : ${vehiclesStore.length} véhicules, ${conversationsStore.length} conversations, ${faqsStore.length} FAQ.`
-      );
+    await ensureAppTables(db);
+    let stored = await readAppData(db);
+    let source = 'Données chargées';
+    if (!stored) {
+      if (await importAppData(db, appDataSnapshot())) {
+        source = 'Import initial depuis data/db.json';
+      } else {
+        // Une autre instance a importé en premier : la base fait foi.
+        stored = await readAppData(db);
+      }
     }
-    // Ces collections ne sont plus écrites dans le fichier local.
-    writeJsonFile(false);
+    if (stored) {
+      applyAppData(stored);
+      // Référence des prochaines écritures : ce qui est lu ne sera pas réécrit.
+      savedAppData = indexAppData(stored);
+    } else {
+      savedAppData = indexAppData(appDataSnapshot());
+    }
+    console.log(
+      `[Postgres] ${source} : ${vehiclesStore.length} véhicules, ${conversationsStore.length} conversations, ${faqsStore.length} FAQ.`
+    );
+    // Une base existante peut ne pas contenir encore les collections simples :
+    // cette sauvegarde n'écrit que ce qui manque.
+    saveDatabase();
   } catch (err) {
-    console.error('[Postgres] Données applicatives indisponibles, repli sur data/db.json :', err);
-    if (!fromFile) saveDatabase();
+    console.error('[Postgres] Données applicatives indisponibles :', err);
   }
 }
 
@@ -1235,7 +1249,7 @@ app.post('/api/vehicles/:id/simulate-price-drop', requireAdmin, (req, res) => {
 // ==================== PRICE ALERTS API ENDPOINTS ====================
 
 // GET /api/alerts - Get user alerts
-app.get('/api/alerts', (req, res) => {
+app.get('/api/alerts', (_req, res) => {
   res.json(alertsStore);
 });
 
@@ -1321,7 +1335,7 @@ app.patch('/api/alerts/:id/toggle', (req, res) => {
 });
 
 // GET /api/alerts/notifications
-app.get('/api/alerts/notifications', (req, res) => {
+app.get('/api/alerts/notifications', (_req, res) => {
   res.json(alertNotificationsStore);
 });
 
@@ -1337,7 +1351,7 @@ app.post('/api/alerts/notifications/:id/read', (req, res) => {
 });
 
 // POST /api/alerts/notifications/read-all
-app.post('/api/alerts/notifications/read-all', (req, res) => {
+app.post('/api/alerts/notifications/read-all', (_req, res) => {
   alertNotificationsStore.forEach(n => {
     n.read = true;
   });
@@ -1622,7 +1636,7 @@ app.post('/api/chat/conversations/:id/messages', async (req, res) => {
 });
 
 // Favorites
-app.get('/api/favorites', (req, res) => {
+app.get('/api/favorites', (_req, res) => {
   const favList = vehiclesStore.filter(v => favoritesStore.has(v.id));
   res.json(favList);
 });
@@ -1645,6 +1659,7 @@ app.delete('/api/favorites/:id', (req, res) => {
 app.post('/api/reports', (req, res) => {
   const { vehicleId, reason, userEmail } = req.body;
   reportsStore.push({
+    id: `report-${Date.now()}`,
     vehicleId,
     reason: reason || 'Contenu suspect ou frauduleux',
     userEmail,
@@ -1817,7 +1832,7 @@ app.delete('/api/faqs/:id', requireAdmin, (req, res) => {
 
 // ==================== CATEGORIES API ENDPOINTS ====================
 // GET /api/categories - Retrieve categories with images
-app.get('/api/categories', (req, res) => {
+app.get('/api/categories', (_req, res) => {
   const categoriesWithCount = categoriesStore.map(cat => ({
     ...cat,
     count: vehiclesStore.filter(v => v.category.toLowerCase() === cat.name.toLowerCase()).length || 120
@@ -1920,10 +1935,9 @@ app.delete('/api/categories/:id', requireAdmin, (req, res) => {
 });
 
 // Stats for Seller
-app.get('/api/stats/seller', requireAdmin, (req, res) => {
+app.get('/api/stats/seller', requireAdmin, (_req, res) => {
   const totalListings = vehiclesStore.length;
   const totalViews = vehiclesStore.reduce((acc, v) => acc + v.viewsCount, 0);
-  const totalFavorites = vehiclesStore.reduce((acc, v) => acc + v.favoritesCount, 0);
 
   res.json({
     totalListings,
@@ -1951,7 +1965,7 @@ app.get('/api/stats/seller', requireAdmin, (req, res) => {
 });
 
 // Stats for Admin
-app.get('/api/stats/admin', requireAdmin, (req, res) => {
+app.get('/api/stats/admin', requireAdmin, (_req, res) => {
   res.json({
     totalUsers: 1480,
     activeSellers: 184,
@@ -2603,7 +2617,7 @@ async function startServer() {
   } else {
     const distPath = path.join(process.cwd(), 'dist');
     app.use(express.static(distPath));
-    app.get('*', (req, res) => {
+    app.get('*', (_req, res) => {
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }

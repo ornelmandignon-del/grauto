@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { LayoutGrid, List, SlidersHorizontal, X, SearchX, Plus, Heart, Cloud } from 'lucide-react';
+import { LayoutGrid, List, X, SearchX, Plus, Heart, Cloud } from 'lucide-react';
 import { Vehicle, Currency, Language, VehicleFilter } from '../types';
 import { VehicleCard } from './VehicleCard';
 import { DICTIONARY, formatPrice } from '../utils/formatters';

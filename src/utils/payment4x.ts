@@ -1,5 +1,3 @@
-import { Vehicle, Currency } from '../types';
-import { formatPrice } from './formatters';
 import { COMPANY_DETAILS } from '../config/company';
 
 export interface BankDetails {

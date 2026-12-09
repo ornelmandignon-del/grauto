@@ -7,9 +7,7 @@ import {
   Trash2,
   CheckCircle2,
   TrendingDown,
-  Search,
   Plus,
-  RefreshCw,
   ExternalLink,
   Filter,
   Zap,
@@ -17,13 +15,11 @@ import {
   ToggleRight,
   Clock,
   ArrowDownRight,
-  AlertCircle,
   Database,
   Heart,
-  ShieldCheck,
   Smartphone,
 } from 'lucide-react';
-import { PriceAlert, AlertNotification, Vehicle, Currency, VehicleFilter } from '../types';
+import { PriceAlert, AlertNotification, Vehicle, Currency } from '../types';
 import { formatPrice } from '../utils/formatters';
 import {
   getStoredPriceDropLogs,
@@ -85,7 +81,7 @@ export const PriceAlertsManagerModal: React.FC<PriceAlertsManagerModalProps> = (
   }, [isOpen, activeTab]);
 
   const handleRequestPermission = async () => {
-    const granted = await requestBrowserNotificationPermission();
+    await requestBrowserNotificationPermission();
     if (typeof window !== 'undefined' && 'Notification' in window) {
       setBrowserNotifPermission(Notification.permission);
     }

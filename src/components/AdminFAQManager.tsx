@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from 'react';
 import {
-  HelpCircle,
   Plus,
   Edit2,
   Trash2,
@@ -11,9 +10,7 @@ import {
   Eye,
   EyeOff,
   RefreshCw,
-  HelpCircle as HelpIcon,
-  Tag,
-  ArrowUpDown,
+  HelpCircle as HelpIcon
 } from 'lucide-react';
 import { FAQItem } from './FAQSection';
 

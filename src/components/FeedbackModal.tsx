@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { X, Star, MessageSquareHeart, Send, CheckCircle2, ThumbsUp, Smile, Zap, Car, ShieldCheck } from 'lucide-react';
+import { X, Star, MessageSquareHeart, Send, CheckCircle2 } from 'lucide-react';
 import { Role, UserFeedback } from '../types';
 
 interface FeedbackModalProps {
@@ -29,7 +29,7 @@ export const FeedbackModal: React.FC<FeedbackModalProps> = ({
   const [rating, setRating] = useState<number>(5);
   const [hoverRating, setHoverRating] = useState<number>(0);
   const [comment, setComment] = useState<string>('');
-  const [selectedCategory, setSelectedCategory] = useState<'general' | 'navigation' | 'catalog' | 'pricing' | 'speed'>(
+  const [selectedCategory] = useState<'general' | 'navigation' | 'catalog' | 'pricing' | 'speed'>(
     'general',
   );
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { X, AlertTriangle, ShieldAlert, CheckCircle } from 'lucide-react';
+import { X, ShieldAlert, CheckCircle } from 'lucide-react';
 import { Vehicle } from '../types';
 
 interface ReportModalProps {

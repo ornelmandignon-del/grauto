@@ -34,7 +34,7 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import { Vehicle, Currency, Language } from '../types';
-import { formatPrice, formatMileage, calculateMonthlyPayment, DICTIONARY } from '../utils/formatters';
+import { formatPrice, formatMileage, calculateMonthlyPayment } from '../utils/formatters';
 import { VehicleHistoryTracker } from './VehicleHistoryTracker';
 import { generateVehicleSummaryPDF } from '../utils/generateVehicleSummaryPDF';
 import { VehiclePriceEstimatorCard } from './VehiclePriceEstimatorCard';
@@ -106,8 +106,6 @@ export const VehicleDetailModal: React.FC<VehicleDetailModalProps> = ({
       }
     }
   }, [vehicle]);
-
-  const dict = DICTIONARY[language];
 
   const images =
     vehicle?.images && vehicle.images.length > 0

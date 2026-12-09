@@ -11,14 +11,10 @@ import {
   RefreshCw,
   CheckCircle2,
   ArrowDownRight,
-  ArrowUpRight,
   BarChart3,
-  Filter,
   Zap,
   X,
   AlertCircle,
-  ChevronRight,
-  DollarSign,
 } from 'lucide-react';
 import { Currency } from '../types';
 import { formatPrice } from '../utils/formatters';

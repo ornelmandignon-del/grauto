@@ -8,10 +8,9 @@ interface HeroSliderProps {
   vehicles: Vehicle[];
   currency: Currency;
   onSelectVehicle: (vehicle: Vehicle) => void;
-  onOpenCreateListing: () => void;
 }
 
-export const HeroSlider: React.FC<HeroSliderProps> = ({ vehicles, currency, onSelectVehicle, onOpenCreateListing }) => {
+export const HeroSlider: React.FC<HeroSliderProps> = ({ vehicles, currency, onSelectVehicle }) => {
   // Filter ONLY vehicles posted by admin
   const adminVehicles = vehicles.filter(
     (v) =>

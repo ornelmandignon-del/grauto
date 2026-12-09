@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Bell, X, Mail, CheckCircle, Clock, DollarSign, Filter, TrendingDown, Info } from 'lucide-react';
+import { Bell, X, Mail, CheckCircle, Filter, TrendingDown, Info } from 'lucide-react';
 import { Vehicle, VehicleFilter, PriceAlert, Currency } from '../types';
 import { formatPrice } from '../utils/formatters';
 

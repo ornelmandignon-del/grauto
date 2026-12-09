@@ -7,15 +7,10 @@ import {
   Plus,
   ShieldCheck,
   Award,
-  Zap,
-  Fuel,
-  Gauge,
-  Calendar,
   MapPin,
   ExternalLink,
   Search,
   CheckCircle2,
-  Share2,
   FileText,
 } from 'lucide-react';
 import { Vehicle, Currency } from '../types';

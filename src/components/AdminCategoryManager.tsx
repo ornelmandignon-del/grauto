@@ -9,9 +9,7 @@ import {
   CheckCircle2,
   AlertCircle,
   RefreshCw,
-  Image as ImageIcon,
-  Tag,
-  Car,
+  Image as ImageIcon
 } from 'lucide-react';
 import { CategoryItem } from '../types';
 import { getCategoryLucideIcon } from './BrandCategoryGrid';

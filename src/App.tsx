@@ -843,7 +843,6 @@ export default function App() {
             vehicles={vehicles}
             currency={currency}
             onSelectVehicle={handleSelectVehicle}
-            onOpenCreateListing={openCreateListing}
           />
 
           {/* Quick Search Multi-Criteria Box */}
@@ -856,10 +855,6 @@ export default function App() {
             onSelectVehicle={handleSelectVehicle}
             onSearch={fetchVehicles}
             onReset={() => setFilters({ condition: 'All' })}
-            onOpenCreateSearchAlert={() => {
-              setAlertTargetVehicle(null);
-              setIsCreateAlertOpen(true);
-            }}
             totalResults={vehicles.length}
           />
 
@@ -925,8 +920,6 @@ export default function App() {
 
       {/* Footer */}
       <Footer
-        language={language}
-        currency={currency}
         isAdmin={role === 'admin'}
         onOpenCreateListing={openCreateListing}
         onOpenLegalNotice={(tab) => setLegalNoticeTab(tab || 'legal')}

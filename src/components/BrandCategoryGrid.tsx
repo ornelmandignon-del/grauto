@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Car, Zap, Shield, Award, Gauge, Compass, Truck, Wind, Sun, Flame, Check } from 'lucide-react';
+import { Car, Zap, Compass, Truck, Wind, Sun, Flame } from 'lucide-react';
 import { CategoryType, CategoryItem } from '../types';
 
 interface BrandCategoryGridProps {

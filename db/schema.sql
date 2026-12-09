@@ -16,7 +16,8 @@ CREATE TABLE IF NOT EXISTS account_favorites (
   updated_at   TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- Données du catalogue et de la messagerie, sorties de data/db.json.
+-- Données du catalogue, de la messagerie et des collections simples, sorties
+-- de data/db.json (le fichier ne sert plus que d'import au premier démarrage).
 -- Une ligne JSONB par élément, avec sa position d'affichage : le serveur relit
 -- ces tables à chaque démarrage, donc un redéploiement ne perd rien.
 -- Le serveur crée aussi ces tables lui-même au démarrage (CREATE TABLE IF NOT
@@ -50,4 +51,16 @@ CREATE TABLE IF NOT EXISTS app_faqs (
   position   INTEGER NOT NULL DEFAULT 0,
   data       JSONB NOT NULL,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Collections simples, une ligne par élément : favoris, alertes,
+-- notifications d'alerte, abonnés, catégories, signalements et centres
+-- d'intérêt. La colonne `collection` remplace une table par collection.
+CREATE TABLE IF NOT EXISTS app_records (
+  collection TEXT NOT NULL,
+  id         TEXT NOT NULL,
+  position   INTEGER NOT NULL DEFAULT 0,
+  data       JSONB NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (collection, id)
 );

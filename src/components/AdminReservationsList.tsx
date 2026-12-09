@@ -3,7 +3,6 @@ import {
   FileText,
   Mail,
   CheckCircle2,
-  AlertCircle,
   Clock,
   User,
   Phone,

@@ -8,18 +8,12 @@ import {
   Copy,
   Check,
   ShieldCheck,
-  Calendar,
-  Download,
-  AlertCircle,
   ArrowRight,
-  FileText,
   User,
   Mail,
   Phone,
   MapPin,
-  Info,
   Upload,
-  Lock,
   FileCheck,
 } from 'lucide-react';
 import { Vehicle, Currency } from '../types';

@@ -1,25 +1,16 @@
 import React from 'react';
 import {
-  Car,
   ShieldCheck,
   Lock,
   Headphones,
   Bot,
   Phone,
   Mail,
-  MapPin,
-  Globe,
-  Heart,
-  MessageSquareHeart,
   Star,
 } from 'lucide-react';
-import { Language, Currency } from '../types';
-import { DICTIONARY } from '../utils/formatters';
 import { BrandLogo } from './BrandLogo';
 
 interface FooterProps {
-  language: Language;
-  currency: Currency;
   isAdmin?: boolean;
   onOpenCreateListing: () => void;
   onOpenLegalNotice?: (tab?: 'legal' | 'cgu' | 'privacy' | 'cookies') => void;
@@ -27,15 +18,11 @@ interface FooterProps {
 }
 
 export const Footer: React.FC<FooterProps> = ({
-  language,
-  currency,
   isAdmin = false,
   onOpenCreateListing,
   onOpenLegalNotice,
   onOpenFeedback,
 }) => {
-  const dict = DICTIONARY[language];
-
   return (
     <footer className="bg-white text-slate-700 pt-16 pb-8 transition-colors duration-200">
       <div className="max-w-7xl mx-auto px-4 space-y-12">

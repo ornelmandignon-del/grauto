@@ -4,7 +4,6 @@ import {
   HelpCircle,
   ChevronDown,
   Search,
-  CheckCircle2,
   ThumbsUp,
   ThumbsDown,
   Bot,
@@ -37,7 +36,7 @@ interface FAQSectionProps {
 export const FAQSection: React.FC<FAQSectionProps> = ({ className = '', onOpenChat, onOpenAIChatbot }) => {
   const [faqs, setFaqs] = useState<FAQItem[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
-  const [error, setError] = useState<string | null>(null);
+  const [, setError] = useState<string | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [openIds, setOpenIds] = useState<string[]>(['faq-001']);
