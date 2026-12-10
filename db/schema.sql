@@ -75,3 +75,9 @@ CREATE TABLE IF NOT EXISTS app_media (
   data       BYTEA NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Le balayage horaire vérifie si une photo est encore utilisée par une annonce.
+-- L'index GIN répond à `data->'images' ? '/api/media/<id>'` sans lire toutes
+-- les annonces, et l'index sur created_at limite la boucle aux photos âgées.
+CREATE INDEX IF NOT EXISTS app_vehicles_images_gin ON app_vehicles USING GIN ((data->'images'));
+CREATE INDEX IF NOT EXISTS app_media_created_at_idx ON app_media (created_at);

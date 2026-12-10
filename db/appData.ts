@@ -76,6 +76,11 @@ const CREATE_STATEMENTS = [
     data       BYTEA NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
   )`,
+  // Le balayage cherche chaque photo dans le tableau `images` des annonces :
+  // cet index GIN évite de relire tout le catalogue à chaque passage.
+  `CREATE INDEX IF NOT EXISTS app_vehicles_images_gin ON app_vehicles USING GIN ((data->'images'))`,
+  // Le balayage ne regarde que les photos assez anciennes.
+  `CREATE INDEX IF NOT EXISTS app_media_created_at_idx ON app_media (created_at)`,
 ];
 
 /** Verrou qui empêche deux instances d'importer le fichier local en même temps. */
