@@ -69,6 +69,13 @@ const CREATE_STATEMENTS = [
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (collection, id)
   )`,
+  `CREATE TABLE IF NOT EXISTS app_media (
+    id         TEXT PRIMARY KEY,
+    mime       TEXT NOT NULL,
+    byte_size  INTEGER NOT NULL,
+    data       BYTEA NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  )`,
 ];
 
 /** Verrou qui empêche deux instances d'importer le fichier local en même temps. */

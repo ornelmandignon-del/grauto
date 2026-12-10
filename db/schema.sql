@@ -64,3 +64,14 @@ CREATE TABLE IF NOT EXISTS app_records (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (collection, id)
 );
+
+-- Photos envoyées depuis le formulaire d'annonce. Le fichier vit en base, et
+-- l'annonce garde seulement l'URL /api/media/<id> : la liste des véhicules
+-- reste légère.
+CREATE TABLE IF NOT EXISTS app_media (
+  id         TEXT PRIMARY KEY,
+  mime       TEXT NOT NULL,
+  byte_size  INTEGER NOT NULL,
+  data       BYTEA NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);

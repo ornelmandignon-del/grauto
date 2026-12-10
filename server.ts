@@ -1,6 +1,7 @@
 import express from 'express';
 import fs from 'fs';
 import path from 'path';
+import { randomUUID } from 'crypto';
 import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI } from '@google/genai';
 import { toNodeHandler, fromNodeHeaders } from 'better-auth/node';
@@ -19,7 +20,7 @@ import {
 import { mailConfigured, mailConfigurationIssue } from './mailer';
 import { INITIAL_VEHICLES } from './src/data/mockVehicles';
 import { INITIAL_CONVERSATIONS, INITIAL_MESSAGES } from './src/data/mockConversations';
-import { Vehicle, ChatConversation, ChatMessage, PriceAlert, AlertNotification, UserInterestRecord, SearchPreferenceEntry } from './src/types';
+import { Vehicle, ChatConversation, ChatMessage, PriceAlert, AlertNotification, UserInterestRecord, SearchPreferenceEntry, SellerProfile } from './src/types';
 import { generateSitemapXml } from './src/utils/sitemapGenerator';
 import { estimateVehiclePrice } from './src/utils/priceEstimator';
 
@@ -524,6 +525,29 @@ function saveDatabase() {
     });
 }
 
+/** Collections rangées une ligne par élément dans `app_records`. */
+const APP_RECORD_COLLECTIONS = [
+  'favorites',
+  'alerts',
+  'alertNotifications',
+  'subscribers',
+  'categories',
+  'reports',
+  'userInterests'
+] as const;
+
+/**
+ * Une collection sans ligne est une collection vide : la remettre dans la photo
+ * évite que la mémoire garde des éléments supprimés par une autre instance.
+ */
+function withEmptyRecordCollections(snapshot: AppDataSnapshot): AppDataSnapshot {
+  const records = { ...snapshot.records };
+  for (const name of APP_RECORD_COLLECTIONS) {
+    records[name] ??= [];
+  }
+  return { ...snapshot, records };
+}
+
 /** Reprend en mémoire les collections lues depuis Postgres. */
 function applyAppData(snapshot: AppDataSnapshot) {
   vehiclesStore = snapshot.vehicles;
@@ -577,6 +601,72 @@ function loadJsonFile(): boolean {
   }
 }
 
+// Relecture périodique : une suppression faite par une autre instance devient
+// visible sans redémarrage. Elle ne touche que la mémoire, jamais la base.
+const APP_DATA_REFRESH_MS = 10_000;
+let refreshTimer: ReturnType<typeof setInterval> | null = null;
+let refreshing = false;
+
+async function refreshAppData() {
+  const db = pool;
+  if (!db || refreshing) return;
+  refreshing = true;
+  try {
+    // Une écriture locale est en attente : la mémoire fait foi pour ce tour.
+    if (diffAppData(savedAppData, appDataSnapshot()).changes) return;
+    const stored = await readAppData(db);
+    // La mémoire a changé pendant la lecture : on attendra le prochain tour.
+    if (!stored || diffAppData(savedAppData, appDataSnapshot()).changes) return;
+    const snapshot = withEmptyRecordCollections(stored);
+    applyAppData(snapshot);
+    savedAppData = indexAppData(snapshot);
+  } catch (err) {
+    console.error('[Postgres] Relecture périodique impossible :', err);
+  } finally {
+    refreshing = false;
+  }
+}
+
+function startAppDataRefresh() {
+  if (refreshTimer) return;
+  refreshTimer = setInterval(refreshAppData, APP_DATA_REFRESH_MS);
+  refreshTimer.unref?.();
+  console.log(`[Postgres] Relecture des données toutes les ${APP_DATA_REFRESH_MS / 1000} s.`);
+}
+
+// Photos qu'aucune annonce n'utilise : envoi abandonné, suppression ratée ou
+// image d'une annonce retirée avant l'arrivée de ce nettoyage. Une heure de
+// délai laisse le temps de publier une annonce en cours de rédaction.
+const MEDIA_SWEEP_MS = 60 * 60_000;
+let mediaSweepTimer: ReturnType<typeof setInterval> | null = null;
+
+async function deleteUnusedMedia(): Promise<void> {
+  const db = pool;
+  if (!db) return;
+  try {
+    const result = await db.query(
+      `DELETE FROM app_media media
+       WHERE media.created_at < now() - interval '1 hour'
+         AND NOT EXISTS (
+           SELECT 1 FROM app_vehicles vehicle
+           WHERE vehicle.data->'images' ? ('/api/media/' || media.id)
+         )`
+    );
+    if (result.rowCount) {
+      console.log(`[Media] ${result.rowCount} photo(s) inutilisée(s) supprimée(s).`);
+    }
+  } catch (err) {
+    console.error('[Media] Nettoyage des photos impossible :', err);
+  }
+}
+
+function startMediaSweep() {
+  if (mediaSweepTimer) return;
+  void deleteUnusedMedia();
+  mediaSweepTimer = setInterval(deleteUnusedMedia, MEDIA_SWEEP_MS);
+  mediaSweepTimer.unref?.();
+}
+
 async function loadDatabase() {
   loadJsonFile();
 
@@ -599,9 +689,10 @@ async function loadDatabase() {
       }
     }
     if (stored) {
-      applyAppData(stored);
+      const snapshot = withEmptyRecordCollections(stored);
+      applyAppData(snapshot);
       // Référence des prochaines écritures : ce qui est lu ne sera pas réécrit.
-      savedAppData = indexAppData(stored);
+      savedAppData = indexAppData(snapshot);
     } else {
       savedAppData = indexAppData(appDataSnapshot());
     }
@@ -611,6 +702,8 @@ async function loadDatabase() {
     // Une base existante peut ne pas contenir encore les collections simples :
     // cette sauvegarde n'écrit que ce qui manque.
     saveDatabase();
+    startAppDataRefresh();
+    startMediaSweep();
   } catch (err) {
     console.error('[Postgres] Données applicatives indisponibles :', err);
   }
@@ -1077,15 +1170,116 @@ app.get('/api/vehicles/:id/history', (req, res) => {
   });
 });
 
+// ==================== PHOTOS DES ANNONCES ====================
+// Le fichier est enregistré en base et l'annonce garde une URL courte : la
+// liste des véhicules ne transporte pas des mégaoctets d'images.
+const MAX_MEDIA_BYTES = 6 * 1024 * 1024;
+const MEDIA_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+const DATA_URL_PATTERN = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=\s]+)$/;
+
+/** Enregistre une image envoyée en data URL. Renvoie l'URL publique à ranger dans l'annonce. */
+app.post('/api/vehicles/images', requireAdmin, async (req, res) => {
+  if (!pool) {
+    return res.status(503).json({ error: "Envoi de photos indisponible : base de données non configurée." });
+  }
+
+  const dataUrl = typeof req.body?.dataUrl === 'string' ? req.body.dataUrl.trim() : '';
+  const match = DATA_URL_PATTERN.exec(dataUrl);
+  if (!match) {
+    return res.status(400).json({ error: 'Image attendue au format JPEG, PNG ou WebP.' });
+  }
+
+  const mime = match[1];
+  const bytes = Buffer.from(match[2].replace(/\s+/g, ''), 'base64');
+  if (bytes.length === 0) {
+    return res.status(400).json({ error: 'Image vide.' });
+  }
+  if (bytes.length > MAX_MEDIA_BYTES) {
+    return res.status(413).json({
+      error: `Image trop lourde : ${(bytes.length / 1024 / 1024).toFixed(1)} Mo (maximum ${MAX_MEDIA_BYTES / 1024 / 1024} Mo).`
+    });
+  }
+  if (!MEDIA_MIME_TYPES.includes(mime)) {
+    return res.status(400).json({ error: 'Format d\'image non accepté.' });
+  }
+
+  try {
+    const id = `img-${randomUUID()}`;
+    await pool.query('INSERT INTO app_media (id, mime, byte_size, data) VALUES ($1, $2, $3, $4)', [
+      id,
+      mime,
+      bytes.length,
+      bytes
+    ]);
+    res.status(201).json({ id, url: `/api/media/${id}` });
+  } catch (err) {
+    console.error('[Media] Enregistrement impossible :', err);
+    res.status(500).json({ error: "Impossible d'enregistrer la photo." });
+  }
+});
+
+app.get('/api/media/:id', async (req, res) => {
+  if (!pool) return res.status(404).json({ error: 'Image introuvable.' });
+  try {
+    const { rows } = await pool.query('SELECT mime, data FROM app_media WHERE id = $1', [req.params.id]);
+    const row = rows[0];
+    if (!row) return res.status(404).json({ error: 'Image introuvable.' });
+    res.setHeader('Content-Type', row.mime);
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.end(row.data);
+  } catch (err) {
+    console.error('[Media] Lecture impossible :', err);
+    res.status(500).json({ error: 'Image illisible.' });
+  }
+});
+
+/** Nombre facultatif : `undefined` quand la valeur est absente ou invalide. */
+function optionalNumber(value: unknown): number | undefined {
+  if (value === undefined || value === null || value === '') return undefined;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : undefined;
+}
+
+/**
+ * Vendeur affiché sur l'annonce : le compte qui publie. Les informations
+ * commerciales que la plateforme ne collecte pas (téléphone, note) restent
+ * neutres plutôt que d'emprunter celles d'un autre vendeur.
+ */
+function sellerProfileFor(
+  user: { id: string; name?: string | null; email: string; image?: string | null; createdAt?: Date | string } | null
+): SellerProfile {
+  const name = user?.name?.trim() || user?.email?.split('@')[0] || 'GRAUTOMOBILE';
+  const memberSince = user?.createdAt
+    ? String(new Date(user.createdAt).getFullYear())
+    : String(new Date().getFullYear());
+
+  return {
+    id: user ? `seller-${user.id}` : 'seller-pro-01',
+    name,
+    type: 'professional',
+    companyName: name,
+    avatar: user?.image || 'https://images.unsplash.com/photo-1560250097-0b93528c311a?auto=format&fit=crop&w=300&q=80',
+    rating: 0,
+    reviewCount: 0,
+    phone: '',
+    email: user?.email || 'contact@grautomobile.fr',
+    verified: true,
+    memberSince,
+    location: { city: 'Paris', region: 'Île-de-France' },
+    responseTimeMinutes: 15
+  };
+}
+
 // POST /api/vehicles - Create listing
-app.post('/api/vehicles', requireAdmin, (req, res) => {
+app.post('/api/vehicles', requireAdmin, async (req, res) => {
   const data = req.body;
+  const publisher = await getSessionUser(req);
   const newVehicle: Vehicle = {
-    id: `veh-${Date.now()}`,
+    id: `veh-${randomUUID()}`,
     title: data.title || `${data.specs?.brand} ${data.specs?.model} ${data.specs?.year}`,
     slug: (data.title || `${data.specs?.brand}-${data.specs?.model}`).toLowerCase().replace(/\s+/g, '-'),
     price: Number(data.price) || 0,
-    originalPrice: data.originalPrice ? Number(data.originalPrice) : undefined,
+    originalPrice: optionalNumber(data.originalPrice),
     negotiable: Boolean(data.negotiable),
     condition: data.condition || 'Occasion',
     category: data.category || 'Berline',
@@ -1101,9 +1295,13 @@ app.post('/api/vehicles', requireAdmin, (req, res) => {
       color: data.specs?.color || 'Gris',
       doors: Number(data.specs?.doors) || 5,
       seats: Number(data.specs?.seats) || 5,
-      vin: data.specs?.vin || `VIN${Math.floor(Math.random() * 1000000000)}`,
-      warrantyMonths: Number(data.specs?.warrantyMonths) || 6,
-      technicalInspectionDate: data.specs?.technicalInspectionDate || '01/2026'
+      vin: data.specs?.vin || `VIN${randomUUID().replace(/-/g, '').slice(0, 9).toUpperCase()}`,
+      warrantyMonths: data.specs?.warrantyMonths !== undefined ? Number(data.specs.warrantyMonths) : 6,
+      technicalInspectionDate: data.specs?.technicalInspectionDate || undefined,
+      firstRegistrationDate: data.specs?.firstRegistrationDate || undefined,
+      co2Emissions: optionalNumber(data.specs?.co2Emissions),
+      fuelConsumption: data.specs?.fuelConsumption || undefined,
+      previousOwners: optionalNumber(data.specs?.previousOwners)
     },
     description: data.description || 'Véhicule en excellent état, carnet d\'entretien suivi.',
     features: data.features || ['Climatisation', 'Bluetooth', 'Radar de recul', 'Jantes alu'],
@@ -1114,25 +1312,13 @@ app.post('/api/vehicles', requireAdmin, (req, res) => {
     documents: data.documents || [
       { title: 'Carte Grise Validée', url: '#', verified: true }
     ],
-    seller: data.seller || {
-      id: 'seller-pro-01',
-      name: 'Auto Prestige Paris',
-      type: 'professional',
-      companyName: 'Auto Prestige Paris SARL',
-      avatar: 'https://images.unsplash.com/photo-1560250097-0b93528c311a?auto=format&fit=crop&w=300&q=80',
-      rating: 4.9,
-      reviewCount: 42,
-      phone: '+33 1 42 68 55 00',
-      email: 'contact@autoprestigeparis.fr',
-      verified: true,
-      memberSince: '2020',
-      location: { city: 'Paris', region: 'Île-de-France' },
-      responseTimeMinutes: 15
-    },
-    location: data.location || {
-      city: 'Paris',
-      region: 'Île-de-France',
-      country: 'France'
+    // Le vendeur est le compte qui publie, jamais un nom figé dans le formulaire.
+    seller: data.seller || sellerProfileFor(publisher),
+    location: {
+      city: data.location?.city || 'Paris',
+      region: data.location?.region || 'Île-de-France',
+      country: data.location?.country || 'France',
+      zipCode: data.location?.zipCode || undefined
     },
     isPremium: Boolean(data.isPremium),
     isVerified: data.isVerified !== undefined ? Boolean(data.isVerified) : true,
@@ -1360,10 +1546,35 @@ app.post('/api/alerts/notifications/read-all', (_req, res) => {
 });
 
 // DELETE /api/vehicles/:id
-app.delete('/api/vehicles/:id', requireAdmin, (req, res) => {
+const MEDIA_URL_PREFIX = '/api/media/';
+
+/** Supprime en base les photos d'une annonce que plus aucune autre n'utilise. */
+async function deleteOrphanVehicleMedia(images: string[]): Promise<void> {
+  const db = pool;
+  if (!db) return;
+
+  const stillUsed = new Set(
+    vehiclesStore.flatMap(vehicle => (vehicle.images || []).filter(url => url.startsWith(MEDIA_URL_PREFIX)))
+  );
+  const ids = [...new Set(images)]
+    .filter(url => url.startsWith(MEDIA_URL_PREFIX) && !stillUsed.has(url))
+    .map(url => url.slice(MEDIA_URL_PREFIX.length))
+    .filter(Boolean);
+  if (ids.length === 0) return;
+
+  try {
+    await db.query('DELETE FROM app_media WHERE id = ANY($1::text[])', [ids]);
+  } catch (err) {
+    console.error('[Media] Suppression des photos impossible :', err);
+  }
+}
+
+app.delete('/api/vehicles/:id', requireAdmin, async (req, res) => {
   const { id } = req.params;
+  const vehicle = vehiclesStore.find(v => v.id === id);
   vehiclesStore = vehiclesStore.filter(v => v.id !== id);
   saveDatabase();
+  if (vehicle) await deleteOrphanVehicleMedia(vehicle.images || []);
   res.json({ success: true, message: 'Annonce supprimée' });
 });
 
@@ -1422,9 +1633,13 @@ function requireOwnedConversation(
 }
 
 /** Réponse automatique du vendeur simulé (il n'a pas de compte). */
-function scheduleSellerReply(conv: ChatConversation, offer?: ChatMessage['priceOffer']) {
+function scheduleSellerReply(conversationId: string, offer?: ChatMessage['priceOffer']) {
   setTimeout(() => {
     try {
+      // La conversation est relue ici : une relecture de la base a pu la remplacer.
+      const conv = conversationsStore.find(c => c.id === conversationId);
+      if (!conv) return;
+
       let replyText = `Merci pour votre message ! Je suis disponible pour répondre à vos questions sur la ${conv.vehicleTitle}.`;
 
       if (offer && typeof offer.amount === 'number') {
@@ -1628,7 +1843,7 @@ app.post('/api/chat/conversations/:id/messages', async (req, res) => {
     res.json(newMsg);
 
     // Réponse simulée du vendeur, après l'envoi de l'acheteur.
-    scheduleSellerReply(conv, normalizedOffer);
+    scheduleSellerReply(conv.id, normalizedOffer);
   } catch (err) {
     console.error('Error in POST message:', err);
     res.status(500).json({ error: 'Erreur envoi message' });

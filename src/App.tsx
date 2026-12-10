@@ -1021,7 +1021,9 @@ export default function App() {
         onSendMessage={handleSendMessage}
       />
 
+      {/* Nouvelle instance à chaque ouverture : aucun champ ne peut survivre. */}
       <CreateListingModal
+        key={isCreateListingOpen ? 'listing-ouverte' : 'listing-fermee'}
         isOpen={isCreateListingOpen}
         onClose={() => setIsCreateListingOpen(false)}
         onVehicleCreated={handleVehicleCreated}

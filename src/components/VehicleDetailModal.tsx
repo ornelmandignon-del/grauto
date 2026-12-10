@@ -437,13 +437,15 @@ export const VehicleDetailModal: React.FC<VehicleDetailModalProps> = ({
                             <span>Chatter en direct</span>
                           </button>
 
-                          <a
-                            href={`tel:${vehicle.seller.phone}`}
-                            className="w-full bg-white hover:bg-slate-100 text-slate-900 font-bold text-xs sm:text-sm py-3 px-4 rounded-xl shadow-2xs flex items-center justify-center gap-2 transition"
-                          >
-                            <Phone className="w-4 h-4 text-slate-900" />
-                            <span>Appeler le vendeur</span>
-                          </a>
+                          {vehicle.seller.phone && (
+                            <a
+                              href={`tel:${vehicle.seller.phone}`}
+                              className="w-full bg-white hover:bg-slate-100 text-slate-900 font-bold text-xs sm:text-sm py-3 px-4 rounded-xl shadow-2xs flex items-center justify-center gap-2 transition"
+                            >
+                              <Phone className="w-4 h-4 text-slate-900" />
+                              <span>Appeler le vendeur</span>
+                            </a>
+                          )}
                         </div>
 
                         <div className="bg-white rounded-xl p-3">
@@ -660,9 +662,61 @@ export const VehicleDetailModal: React.FC<VehicleDetailModalProps> = ({
                             <div className="bg-slate-50 p-3 sm:p-3.5 rounded-xl">
                               <span className="text-slate-500 font-medium uppercase block text-[10px]">Garantie</span>
                               <span className="font-bold text-slate-950 text-sm mt-0.5 block">
-                                {vehicle.specs.warrantyMonths || 12} mois
+                                {vehicle.specs.warrantyMonths ? `${vehicle.specs.warrantyMonths} mois` : 'Sans garantie'}
                               </span>
                             </div>
+                            {vehicle.specs.firstRegistrationDate && (
+                              <div className="bg-slate-50 p-3 sm:p-3.5 rounded-xl">
+                                <span className="text-slate-500 font-medium uppercase block text-[10px]">Mise en circulation</span>
+                                <span className="font-bold text-slate-950 text-sm mt-0.5 block">
+                                  {vehicle.specs.firstRegistrationDate}
+                                </span>
+                              </div>
+                            )}
+                            {vehicle.specs.engineSize && (
+                              <div className="bg-slate-50 p-3 sm:p-3.5 rounded-xl">
+                                <span className="text-slate-500 font-medium uppercase block text-[10px]">Cylindrée</span>
+                                <span className="font-bold text-slate-950 text-sm mt-0.5 block">
+                                  {vehicle.specs.engineSize}
+                                </span>
+                              </div>
+                            )}
+                            <div className="bg-slate-50 p-3 sm:p-3.5 rounded-xl">
+                              <span className="text-slate-500 font-medium uppercase block text-[10px]">Portes</span>
+                              <span className="font-bold text-slate-950 text-sm mt-0.5 block">
+                                {vehicle.specs.doors}
+                              </span>
+                            </div>
+                            <div className="bg-slate-50 p-3 sm:p-3.5 rounded-xl">
+                              <span className="text-slate-500 font-medium uppercase block text-[10px]">Places</span>
+                              <span className="font-bold text-slate-950 text-sm mt-0.5 block">
+                                {vehicle.specs.seats}
+                              </span>
+                            </div>
+                            {vehicle.specs.co2Emissions !== undefined && (
+                              <div className="bg-slate-50 p-3 sm:p-3.5 rounded-xl">
+                                <span className="text-slate-500 font-medium uppercase block text-[10px]">CO₂</span>
+                                <span className="font-bold text-slate-950 text-sm mt-0.5 block">
+                                  {vehicle.specs.co2Emissions} g/km
+                                </span>
+                              </div>
+                            )}
+                            {vehicle.specs.fuelConsumption && (
+                              <div className="bg-slate-50 p-3 sm:p-3.5 rounded-xl">
+                                <span className="text-slate-500 font-medium uppercase block text-[10px]">Consommation</span>
+                                <span className="font-bold text-slate-950 text-sm mt-0.5 block">
+                                  {vehicle.specs.fuelConsumption}
+                                </span>
+                              </div>
+                            )}
+                            {vehicle.specs.previousOwners !== undefined && (
+                              <div className="bg-slate-50 p-3 sm:p-3.5 rounded-xl">
+                                <span className="text-slate-500 font-medium uppercase block text-[10px]">Propriétaires</span>
+                                <span className="font-bold text-slate-950 text-sm mt-0.5 block">
+                                  {vehicle.specs.previousOwners}
+                                </span>
+                              </div>
+                            )}
                           </div>
 
                           {/* Description */}
@@ -957,6 +1011,7 @@ export const VehicleDetailModal: React.FC<VehicleDetailModalProps> = ({
                           <span>Localisation du Véhicule</span>
                           <span className="text-slate-900 font-bold flex items-center gap-1">
                             <MapPin className="w-3.5 h-3.5 text-slate-900" /> {vehicle.location.city}
+                            {vehicle.location.zipCode ? ` (${vehicle.location.zipCode})` : ''}
                           </span>
                         </h3>
 
@@ -971,6 +1026,7 @@ export const VehicleDetailModal: React.FC<VehicleDetailModalProps> = ({
                             <MapPin className="w-3.5 h-3.5 text-slate-400" />
                             <span>
                               {vehicle.location.city}, {vehicle.location.region}
+                              {vehicle.location.zipCode ? ` (${vehicle.location.zipCode})` : ''}
                             </span>
                           </div>
                         </div>
@@ -1062,13 +1118,15 @@ export const VehicleDetailModal: React.FC<VehicleDetailModalProps> = ({
                 </span>
               </div>
               <div className="flex items-center gap-2 shrink-0">
-                <a
-                  href={`tel:${vehicle.seller.phone}`}
-                  aria-label="Appeler le vendeur"
-                  className="p-2.5 rounded-xl text-slate-800 hover:bg-slate-50 transition"
-                >
-                  <Phone className="w-4 h-4" />
-                </a>
+                {vehicle.seller.phone && (
+                  <a
+                    href={`tel:${vehicle.seller.phone}`}
+                    aria-label="Appeler le vendeur"
+                    className="p-2.5 rounded-xl text-slate-800 hover:bg-slate-50 transition"
+                  >
+                    <Phone className="w-4 h-4" />
+                  </a>
+                )}
                 <button
                   onClick={() => onStartChat(vehicle)}
                   className="bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold px-4 py-2.5 rounded-xl flex items-center gap-1.5 transition active:scale-95"
