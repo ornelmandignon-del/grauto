@@ -2,6 +2,15 @@ import express from 'express';
 import fs from 'fs';
 import path from 'path';
 import { randomUUID } from 'crypto';
+
+/**
+ * Identifiant unique : deux instances ne peuvent pas produire le même, même au
+ * même millisecondes. L'ancien suffixe Date.now() se répétait et la seconde
+ * écriture écrasait la première.
+ */
+function newId(prefix: string): string {
+  return `${prefix}-${randomUUID()}`;
+}
 import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI } from '@google/genai';
 import { toNodeHandler, fromNodeHeaders } from 'better-auth/node';
@@ -726,7 +735,7 @@ function triggerPriceDropAlerts(vehicle: Vehicle, oldPrice: number, newPrice: nu
     }
 
     const notif: AlertNotification = {
-      id: `notif-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      id: newId('notif'),
       alertId: alert.id,
       type: 'price_drop',
       title: `🔥 Baisse de prix sur ${vehicle.title}`,
@@ -770,7 +779,7 @@ function triggerSavedSearchAlerts(vehicle: Vehicle) {
     }
 
     const notif: AlertNotification = {
-      id: `notif-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      id: newId('notif'),
       alertId: alert.id,
       type: 'new_search_match',
       title: `✨ Nouveau véhicule : ${vehicle.title}`,
@@ -1405,7 +1414,7 @@ app.post('/api/vehicles/:id/simulate-price-drop', requireAdmin, (req, res) => {
   let existingAlert = alertsStore.find(a => a.vehicleId === vehicle.id && a.type === 'vehicle_price_drop');
   if (!existingAlert) {
     existingAlert = {
-      id: `alert-auto-${Date.now()}`,
+      id: newId('alert-auto'),
       type: 'vehicle_price_drop',
       vehicleId: vehicle.id,
       vehicleTitle: vehicle.title,
@@ -1479,7 +1488,7 @@ app.post('/api/alerts', (req, res) => {
   }
 
   const newAlert: PriceAlert = {
-    id: `alert-${Date.now()}`,
+    id: newId('alert'),
     type,
     vehicleId,
     vehicleTitle,
@@ -1651,7 +1660,7 @@ function scheduleSellerReply(conversationId: string, offer?: ChatMessage['priceO
       }
 
       const replyMsg: ChatMessage = {
-        id: `msg-reply-${Date.now()}`,
+        id: newId('msg-reply'),
         conversationId: conv.id,
         senderId: conv.sellerId,
         senderName: conv.sellerName,
@@ -1714,7 +1723,7 @@ app.post('/api/chat/conversations', async (req, res) => {
         : 'https://images.unsplash.com/photo-1552519507-da3b142c6e3d?auto=format&fit=crop&w=1200&q=80';
 
       conv = {
-        id: `conv-${Date.now()}`,
+        id: newId('conv'),
         vehicleId: vehicle.id,
         vehicleTitle: vehicle.title,
         vehicleImage: vehicleImg,
@@ -1734,7 +1743,7 @@ app.post('/api/chat/conversations', async (req, res) => {
       conversationsStore.unshift(conv);
       messagesStore[conv.id] = [
         {
-          id: `msg-${Date.now()}`,
+          id: newId('msg'),
           conversationId: conv.id,
           senderId: user.id,
           senderName: conv.buyerName,
@@ -1815,7 +1824,7 @@ app.post('/api/chat/conversations/:id/messages', async (req, res) => {
       : (priceOffer && typeof priceOffer === 'object' ? priceOffer : undefined);
 
     const newMsg: ChatMessage = {
-      id: `msg-${Date.now()}`,
+      id: newId('msg'),
       conversationId: conv.id,
       // L'expéditeur est toujours la session, jamais le corps de la requête.
       senderId: user.id,
@@ -1874,7 +1883,7 @@ app.delete('/api/favorites/:id', (req, res) => {
 app.post('/api/reports', (req, res) => {
   const { vehicleId, reason, userEmail } = req.body;
   reportsStore.push({
-    id: `report-${Date.now()}`,
+    id: newId('report'),
     vehicleId,
     reason: reason || 'Contenu suspect ou frauduleux',
     userEmail,
@@ -1921,7 +1930,7 @@ app.post('/api/newsletter/subscribe', (req, res) => {
   }
 
   const newSub: NewsletterSubscriber = {
-    id: `sub-${Date.now()}`,
+    id: newId('sub'),
     email: normalizedEmail,
     subscribedAt: new Date().toISOString(),
     source: source || 'grautomobile_footer',
@@ -1979,7 +1988,7 @@ app.post('/api/faqs', requireAdmin, (req, res) => {
   }
 
   const newFaq: FAQItem = {
-    id: `faq-${Date.now()}`,
+    id: newId('faq'),
     question: question.trim(),
     answer: answer.trim(),
     category: category || 'achat',
@@ -2089,7 +2098,7 @@ app.post('/api/categories', requireAdmin, (req, res) => {
   }
 
   const newCategory: CategoryItem = {
-    id: `cat-${Date.now()}`,
+    id: newId('cat'),
     name: trimmedName,
     icon: icon || '🚗',
     bgImg: bgImg.trim(),
