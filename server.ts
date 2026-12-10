@@ -15,7 +15,7 @@ import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI } from '@google/genai';
 import { toNodeHandler, fromNodeHeaders } from 'better-auth/node';
 import { auth, pool, authConfigurationIssue } from './auth';
-import { consumeRateLimit } from './rateLimit';
+import { configureRateLimitStore, consumeRateLimit, createPostgresRateLimitStore } from './rateLimit';
 import {
   ensureAppTables,
   readAppData,
@@ -38,6 +38,12 @@ const PORT = Number(process.env.PORT) || 3000;
 // 0.0.0.0 par défaut (comportement inchangé) ; les tests forcent 127.0.0.1.
 const HOST = process.env.HOST || '0.0.0.0';
 
+// Les limites de débit se comptent dans la base : deux instances partagent le
+// même compteur au lieu d'avoir chacun le sien en mémoire.
+if (pool) {
+  configureRateLimitStore(createPostgresRateLimitStore(pool));
+}
+
 // Sans fournisseur d'e-mail, une demande de réinitialisation ne peut pas
 // aboutir. Répondre 200 avec « vérifiez votre boîte » serait un mensonge : on
 // le dit clairement, avant que Better Auth ne traite la requête.
@@ -49,6 +55,20 @@ app.post('/api/auth/request-password-reset', (_req, res, next) => {
       "Envoi d'e-mails non configuré : la réinitialisation par e-mail est indisponible. Contactez le support pour retrouver votre compte.",
     issue: mailConfigurationIssue()
   });
+});
+
+// Better Auth compte les essais de connexion par adresse IP. Derrière un proxy
+// (adresse privée ou boucle locale), on garde l'en-tête `x-forwarded-for` qu'il
+// a posé ; en accès direct, on prend l'adresse de la socket. Sans cela, aucun
+// client n'a d'adresse et tous partagent un seul compteur : dix essais
+// bloqueraient la connexion du site entier.
+app.use('/api/auth', (req, _res, next) => {
+  const address = req.socket.remoteAddress || '';
+  const vientDUneAdressePrivee = /^(::1$|::ffff:127\.|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(address);
+  if (!vientDUneAdressePrivee || !req.headers['x-forwarded-for']) {
+    req.headers['x-forwarded-for'] = address;
+  }
+  next();
 });
 
 // Better Auth reçoit les requêtes brutes AVANT express.json() : sinon le corps
@@ -1321,8 +1341,9 @@ app.post('/api/vehicles', requireAdmin, async (req, res) => {
     documents: data.documents || [
       { title: 'Carte Grise Validée', url: '#', verified: true }
     ],
-    // Le vendeur est le compte qui publie, jamais un nom figé dans le formulaire.
-    seller: data.seller || sellerProfileFor(publisher),
+    // Le vendeur est toujours déduit côté serveur : le compte qui publie, ou la
+    // plateforme sans session. Un vendeur envoyé par le client est ignoré.
+    seller: sellerProfileFor(publisher),
     location: {
       city: data.location?.city || 'Paris',
       region: data.location?.region || 'Île-de-France',
@@ -1368,6 +1389,9 @@ app.put('/api/vehicles/:id', requireAdmin, (req, res) => {
   vehiclesStore[index] = {
     ...oldVehicle,
     ...req.body,
+    // Le vendeur de l'annonce reste celui enregistré : un vendeur envoyé par
+    // le client est ignoré, comme à la création.
+    seller: oldVehicle.seller,
     price: newPrice,
     updatedAt: new Date().toISOString()
   };
@@ -1700,7 +1724,7 @@ app.post('/api/chat/conversations', async (req, res) => {
     const user = await requireChatUser(req, res);
     if (!user) return;
 
-    const openLimit = consumeRateLimit(`chat-conversation:${user.id}`, CHAT_CONVERSATION_RATE_LIMIT);
+    const openLimit = await consumeRateLimit(`chat-conversation:${user.id}`, CHAT_CONVERSATION_RATE_LIMIT);
     if (!openLimit.allowed) {
       return chatRateLimitExceeded(
         res,
@@ -1808,7 +1832,7 @@ app.post('/api/chat/conversations/:id/messages', async (req, res) => {
     const conv = requireOwnedConversation(req, res, user);
     if (!conv) return;
 
-    const sendLimit = consumeRateLimit(`chat-message:${user.id}`, CHAT_MESSAGE_RATE_LIMIT);
+    const sendLimit = await consumeRateLimit(`chat-message:${user.id}`, CHAT_MESSAGE_RATE_LIMIT);
     if (!sendLimit.allowed) {
       return chatRateLimitExceeded(
         res,

@@ -81,3 +81,11 @@ CREATE TABLE IF NOT EXISTS app_media (
 -- les annonces, et l'index sur created_at limite la boucle aux photos âgées.
 CREATE INDEX IF NOT EXISTS app_vehicles_images_gin ON app_vehicles USING GIN ((data->'images'));
 CREATE INDEX IF NOT EXISTS app_media_created_at_idx ON app_media (created_at);
+
+-- Compteurs des limites de débit (connexion, messagerie), partagés par toutes
+-- les instances : une seule ligne par clé, mise à jour en une écriture atomique.
+CREATE TABLE IF NOT EXISTS app_rate_limits (
+  key      TEXT PRIMARY KEY,
+  count    INTEGER NOT NULL,
+  reset_at TIMESTAMPTZ NOT NULL
+);

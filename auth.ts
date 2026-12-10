@@ -20,6 +20,7 @@ import {
   renderPasswordResetEmail,
   renderVerifyEmail,
 } from './mailer';
+import { createPostgresRateLimitStore, toAuthRateLimitStorage } from './rateLimit';
 
 const connectionString = (process.env.DATABASE_URL || '').trim();
 const secret = (process.env.BETTER_AUTH_SECRET || '').trim();
@@ -139,6 +140,9 @@ export const auth =
           customRules: {
             '/sign-in/*': { window: 900, max: 10 },
           },
+          // Compteur partagé : deux instances appliquent la même limite, et un
+          // redémarrage ne remet pas les essais de connexion à zéro.
+          customStorage: toAuthRateLimitStorage(createPostgresRateLimitStore(pool)),
         },
       })
     : null;
