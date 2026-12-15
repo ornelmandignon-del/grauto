@@ -537,6 +537,33 @@ let pendingAppDataWrite: Promise<void> = Promise.resolve();
 /** Dernier état écrit en base par ce processus ; `null` avant la première écriture. */
 let savedAppData: AppDataIndex | null = null;
 
+// Une écriture qui échoue est retentée seule, avec un délai qui double : sans
+// cela, la modification resterait en mémoire jusqu'à la sauvegarde suivante,
+// qui peut très bien ne jamais venir.
+const WRITE_RETRY_START_MS = 2_000;
+const WRITE_RETRY_MAX_MS = 60_000;
+let writeRetryTimer: ReturnType<typeof setTimeout> | null = null;
+let writeRetryDelayMs = WRITE_RETRY_START_MS;
+
+function clearAppDataWriteRetry() {
+  if (writeRetryTimer) {
+    clearTimeout(writeRetryTimer);
+    writeRetryTimer = null;
+  }
+}
+
+function scheduleAppDataWriteRetry() {
+  if (writeRetryTimer) return;
+  const delay = writeRetryDelayMs;
+  writeRetryDelayMs = Math.min(writeRetryDelayMs * 2, WRITE_RETRY_MAX_MS);
+  console.warn(`[Postgres] Nouvelle tentative d'écriture dans ${Math.round(delay / 1000)} s.`);
+  writeRetryTimer = setTimeout(() => {
+    writeRetryTimer = null;
+    saveDatabase();
+  }, delay);
+  writeRetryTimer.unref?.();
+}
+
 function saveDatabase() {
   // Sans Postgres, les données restent en mémoire seulement.
   if (!pool) return;
@@ -548,9 +575,13 @@ function saveDatabase() {
       if (!changes) return;
       await writeAppDataChanges(db, changes);
       savedAppData = index;
+      // Écriture passée : le prochain échec repart du délai le plus court.
+      writeRetryDelayMs = WRITE_RETRY_START_MS;
+      clearAppDataWriteRetry();
     })
     .catch((err) => {
       console.error('[Postgres] Écriture des données applicatives impossible :', err);
+      scheduleAppDataWriteRetry();
     });
 }
 
@@ -666,7 +697,9 @@ function startAppDataRefresh() {
 // Photos qu'aucune annonce n'utilise : envoi abandonné, suppression ratée ou
 // image d'une annonce retirée avant l'arrivée de ce nettoyage. Une heure de
 // délai laisse le temps de publier une annonce en cours de rédaction.
-const MEDIA_SWEEP_MS = 60 * 60_000;
+// La durée peut être raccourcie par les tests (MEDIA_SWEEP_MS) ; en production,
+// le nettoyage passe une fois par heure.
+const MEDIA_SWEEP_MS = Math.max(200, Number(process.env.MEDIA_SWEEP_MS) || 60 * 60_000);
 let mediaSweepTimer: ReturnType<typeof setInterval> | null = null;
 
 async function deleteUnusedMedia(): Promise<void> {

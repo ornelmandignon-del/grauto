@@ -9,3 +9,7 @@ coverage/
 
 # Données d'exécution : recréées au démarrage, jamais versionnées.
 /data/
+
+# Bundles temporaires des tests qui démarrent le vrai serveur.
+.test-build/
+.test-build-media/
