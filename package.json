@@ -14,6 +14,9 @@
     "setup:neon": "node scripts/setup-neon-env.mjs",
     "db:migrate": "node scripts/migrate-db.mjs",
     "db:migrate:auth": "node node_modules/tsx/dist/cli.mjs scripts/migrate-auth.ts",
+    "db:backup": "node scripts/backup-db.mjs",
+    "db:restore": "node scripts/restore-db.mjs",
+    "db:restore-test": "node scripts/restore-db.mjs --test",
     "check:auth": "node scripts/check-auth-flow.mjs"
   },
   "dependencies": {

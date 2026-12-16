@@ -13,3 +13,6 @@ coverage/
 # Bundles temporaires des tests qui démarrent le vrai serveur.
 .test-build/
 .test-build-media/
+
+# Sauvegardes locales de la base : contiennent toutes les données, jamais versionnées.
+/backups/
