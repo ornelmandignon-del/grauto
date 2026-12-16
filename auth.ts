@@ -20,7 +20,12 @@ import {
   renderPasswordResetEmail,
   renderVerifyEmail,
 } from './mailer';
-import { createPostgresRateLimitStore, toAuthRateLimitStorage } from './rateLimit';
+import {
+  createMemoryRateLimitStore,
+  createPostgresRateLimitStore,
+  toAuthRateLimitStorage,
+  type RateLimitStore,
+} from './rateLimit';
 
 const connectionString = (process.env.DATABASE_URL || '').trim();
 const secret = (process.env.BETTER_AUTH_SECRET || '').trim();
@@ -29,6 +34,11 @@ const port = Number(process.env.PORT) || 3000;
 
 /** Pool partagé : utilisé par Better Auth et par les routes de l'application. */
 export const pool = connectionString ? new Pool({ connectionString }) : null;
+
+/** Compteur de débit unique du processus, partagé par la connexion et la messagerie. */
+export const rateLimitStore: RateLimitStore = pool
+  ? createPostgresRateLimitStore(pool)
+  : createMemoryRateLimitStore();
 
 // Sans écouteur 'error', une connexion perdue fait planter tout le serveur.
 if (pool) {
@@ -142,7 +152,7 @@ export const auth =
           },
           // Compteur partagé : deux instances appliquent la même limite, et un
           // redémarrage ne remet pas les essais de connexion à zéro.
-          customStorage: toAuthRateLimitStorage(createPostgresRateLimitStore(pool)),
+          customStorage: toAuthRateLimitStorage(rateLimitStore),
         },
       })
     : null;

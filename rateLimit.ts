@@ -1,11 +1,10 @@
 /**
  * Limites de débit (messagerie, connexion).
  *
- * Les compteurs vivent dans la table Postgres `app_rate_limits` : deux instances
- * qui partagent la même base appliquent donc la même limite, au lieu d'avoir
- * chacune la sienne en mémoire. Sans base configurée, un compteur en mémoire
- * prend le relais (une instance seule, ou base injoignable : on ne bloque pas
- * les utilisateurs parce que le comptage échoue).
+ * Les compteurs vivent dans la table Postgres `app_rate_limits` : toutes les
+ * instances qui partagent la même base appliquent la même limite. Sans base
+ * configurée, ou si elle ne répond pas, un compteur en mémoire prend le relais :
+ * un comptage impossible ne doit pas bloquer la connexion ni la messagerie.
  */
 import type { Pool } from '@neondatabase/serverless';
 
@@ -49,17 +48,16 @@ interface Bucket {
   resetAt: number;
 }
 
-/** Compteur en mémoire : une seule instance, ou repli quand la base ne répond pas. */
-export function createMemoryRateLimitStore(now: () => number = Date.now): RateLimitStore {
+/** Compteur en mémoire : une instance seule, ou repli quand la base ne répond pas. */
+export function createMemoryRateLimitStore(): RateLimitStore {
   const buckets = new Map<string, Bucket>();
-  // Garde-fou mémoire : au-delà, les compteurs expirés sont supprimés.
-  const MAX_BUCKETS = 20_000;
 
   return {
     async consume(key, rule) {
-      const current = now();
+      const current = Date.now();
 
-      if (buckets.size > MAX_BUCKETS) {
+      // Garde-fou mémoire : au-delà de 20 000 clés, les compteurs expirés partent.
+      if (buckets.size > 20_000) {
         for (const [bucketKey, bucket] of buckets) {
           if (current >= bucket.resetAt) buckets.delete(bucketKey);
         }
@@ -89,6 +87,7 @@ export function createPostgresRateLimitStore(pool: Pool): RateLimitStore {
   const fallback = createMemoryRateLimitStore();
   let tableReady: Promise<void> | null = null;
   let lastFailureLogAt = 0;
+  let lastCleanupAt = 0;
 
   const ensureTable = (): Promise<void> => {
     if (!tableReady) {
@@ -111,11 +110,12 @@ export function createPostgresRateLimitStore(pool: Pool): RateLimitStore {
         const row = result.rows[0] as { count: number; seconds_left: string | number };
         const allowed = Number(row.count) <= rule.max;
 
-        // Les compteurs expirés restent sinon indéfiniment dans la table.
-        if (Math.random() < 0.005) {
-          void pool
-            .query("DELETE FROM app_rate_limits WHERE reset_at < now() - interval '1 day'")
-            .catch(() => undefined);
+        // Les compteurs expirés restent sinon indéfiniment dans la table : un
+        // balayage par heure et par instance suffit.
+        const now = Date.now();
+        if (now - lastCleanupAt > 3_600_000) {
+          lastCleanupAt = now;
+          void pool.query('DELETE FROM app_rate_limits WHERE reset_at <= now()').catch(() => undefined);
         }
 
         return {
@@ -138,18 +138,6 @@ export function createPostgresRateLimitStore(pool: Pool): RateLimitStore {
       }
     },
   };
-}
-
-let store: RateLimitStore = createMemoryRateLimitStore();
-
-/** Remplace le compteur utilisé par l'application (au démarrage, si la base existe). */
-export function configureRateLimitStore(next: RateLimitStore): void {
-  store = next;
-}
-
-/** Compte une action pour `key`. Renvoie si elle est autorisée. */
-export function consumeRateLimit(key: string, rule: RateLimitRule): Promise<RateLimitDecision> {
-  return store.consume(key, rule);
 }
 
 /**

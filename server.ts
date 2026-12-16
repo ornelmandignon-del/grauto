@@ -14,8 +14,8 @@ function newId(prefix: string): string {
 import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI } from '@google/genai';
 import { toNodeHandler, fromNodeHeaders } from 'better-auth/node';
-import { auth, pool, authConfigurationIssue } from './auth';
-import { configureRateLimitStore, consumeRateLimit, createPostgresRateLimitStore } from './rateLimit';
+import { auth, pool, authConfigurationIssue, rateLimitStore } from './auth';
+import type { RateLimitRule } from './rateLimit';
 import {
   ensureAppTables,
   readAppData,
@@ -38,12 +38,6 @@ const PORT = Number(process.env.PORT) || 3000;
 // 0.0.0.0 par défaut (comportement inchangé) ; les tests forcent 127.0.0.1.
 const HOST = process.env.HOST || '0.0.0.0';
 
-// Les limites de débit se comptent dans la base : deux instances partagent le
-// même compteur au lieu d'avoir chacun le sien en mémoire.
-if (pool) {
-  configureRateLimitStore(createPostgresRateLimitStore(pool));
-}
-
 // Sans fournisseur d'e-mail, une demande de réinitialisation ne peut pas
 // aboutir. Répondre 200 avec « vérifiez votre boîte » serait un mensonge : on
 // le dit clairement, avant que Better Auth ne traite la requête.
@@ -58,14 +52,17 @@ app.post('/api/auth/request-password-reset', (_req, res, next) => {
 });
 
 // Better Auth compte les essais de connexion par adresse IP. Derrière un proxy
-// (adresse privée ou boucle locale), on garde l'en-tête `x-forwarded-for` qu'il
-// a posé ; en accès direct, on prend l'adresse de la socket. Sans cela, aucun
-// client n'a d'adresse et tous partagent un seul compteur : dix essais
+// local (adresse privée ou boucle locale), on garde l'en-tête `x-forwarded-for`
+// qu'il a posé ; en accès direct, on impose l'adresse de la socket pour qu'un
+// client ne puisse pas choisir son compteur en forgeant l'en-tête. Sans cela,
+// aucun client n'a d'adresse et tous partagent un seul compteur : dix essais
 // bloqueraient la connexion du site entier.
 app.use('/api/auth', (req, _res, next) => {
-  const address = req.socket.remoteAddress || '';
-  const vientDUneAdressePrivee = /^(::1$|::ffff:127\.|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(address);
-  if (!vientDUneAdressePrivee || !req.headers['x-forwarded-for']) {
+  // `::ffff:10.0.0.5` (IPv4 vu en IPv6) redevient `10.0.0.5`.
+  const address = (req.socket.remoteAddress || '').replace(/^::ffff:/, '');
+  const estPrivee =
+    address === '::1' || /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(address);
+  if (!estPrivee || !req.headers['x-forwarded-for']) {
     req.headers['x-forwarded-for'] = address;
   }
   next();
@@ -1658,12 +1655,21 @@ const CHAT_UNAUTHENTICATED = 'Connexion requise pour la messagerie.';
 const CHAT_NOT_FOUND = 'Conversation non trouvée.';
 
 // Limites de la messagerie : freine le spam sans gêner une conversation normale.
-const CHAT_MESSAGE_RATE_LIMIT = { windowMs: 60_000, max: 20 };
-const CHAT_CONVERSATION_RATE_LIMIT = { windowMs: 10 * 60_000, max: 5 };
+const CHAT_MESSAGE_RATE_LIMIT: RateLimitRule = { windowMs: 60_000, max: 20 };
+const CHAT_CONVERSATION_RATE_LIMIT: RateLimitRule = { windowMs: 10 * 60_000, max: 5 };
 
-function chatRateLimitExceeded(res: express.Response, retryAfterSeconds: number, message: string) {
-  res.setHeader('Retry-After', String(retryAfterSeconds));
-  return res.status(429).json({ error: message, retryAfterSeconds });
+/** Compte une action de la messagerie. Répond 429 et renvoie vrai si la limite est atteinte. */
+async function chatLimitReached(
+  res: express.Response,
+  key: string,
+  rule: RateLimitRule,
+  message: string
+): Promise<boolean> {
+  const decision = await rateLimitStore.consume(key, rule);
+  if (decision.allowed) return false;
+  res.setHeader('Retry-After', String(decision.retryAfterSeconds));
+  res.status(429).json({ error: `${message} Réessayez dans ${decision.retryAfterSeconds} s.` });
+  return true;
 }
 
 /** Session de la messagerie. Répond 401 et renvoie null si le visiteur n'est pas connecté. */
@@ -1757,13 +1763,8 @@ app.post('/api/chat/conversations', async (req, res) => {
     const user = await requireChatUser(req, res);
     if (!user) return;
 
-    const openLimit = await consumeRateLimit(`chat-conversation:${user.id}`, CHAT_CONVERSATION_RATE_LIMIT);
-    if (!openLimit.allowed) {
-      return chatRateLimitExceeded(
-        res,
-        openLimit.retryAfterSeconds,
-        `Trop de conversations ouvertes. Réessayez dans ${openLimit.retryAfterSeconds} s.`
-      );
+    if (await chatLimitReached(res, `chat-conversation:${user.id}`, CHAT_CONVERSATION_RATE_LIMIT, 'Trop de conversations ouvertes.')) {
+      return;
     }
 
     const { vehicleId } = req.body;
@@ -1865,13 +1866,8 @@ app.post('/api/chat/conversations/:id/messages', async (req, res) => {
     const conv = requireOwnedConversation(req, res, user);
     if (!conv) return;
 
-    const sendLimit = await consumeRateLimit(`chat-message:${user.id}`, CHAT_MESSAGE_RATE_LIMIT);
-    if (!sendLimit.allowed) {
-      return chatRateLimitExceeded(
-        res,
-        sendLimit.retryAfterSeconds,
-        `Trop de messages envoyés. Réessayez dans ${sendLimit.retryAfterSeconds} s.`
-      );
+    if (await chatLimitReached(res, `chat-message:${user.id}`, CHAT_MESSAGE_RATE_LIMIT, 'Trop de messages envoyés.')) {
+      return;
     }
 
     const { text, attachments, priceOffer } = req.body;
