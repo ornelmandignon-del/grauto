@@ -124,6 +124,7 @@ export const auth =
             const email = renderVerifyEmail({ name: user.name, url, expiresInMinutes: 60 });
             try {
               await sendMail({ to: user.email, subject: email.subject, html: email.html, text: email.text });
+              console.log(`[Auth] E-mail de confirmation envoyé à ${user.email}.`);
             } catch (error) {
               console.error(`[Auth] E-mail de confirmation non envoyé à ${user.email} :`, error);
             }
