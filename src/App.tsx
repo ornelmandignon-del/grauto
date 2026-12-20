@@ -20,9 +20,11 @@ import {
 } from './types';
 import { Header } from './components/Header';
 import { MobileDock, MobileTab } from './components/MobileDock';
-import { HeroSlider } from './components/HeroSlider';
-import { QuickSearchBox } from './components/QuickSearchBox';
+import { HomeSearchPanel } from './components/HomeSearchPanel';
+import { CategoryShowcase } from './components/CategoryShowcase';
+import { HomeFeaturedSection } from './components/HomeFeaturedSection';
 import { InstallAppCard } from './components/InstallAppCard';
+import { UpdateAvailableNotice } from './components/UpdateAvailableNotice';
 import { VehicleGrid } from './components/VehicleGrid';
 import { VehicleDetailModal } from './components/VehicleDetailModal';
 import { LiveChatDrawer } from './components/LiveChatDrawer';
@@ -78,6 +80,8 @@ const LazyLoanCalculatorModal = React.lazy(() => import('./components/LoanCalcul
 
 export default function App() {
   const [vehicles, setVehicles] = useState<Vehicle[]>([]);
+  // Catalogue complet, pour afficher toutes les catégories et leurs compteurs.
+  const [catalogueVehicles, setCatalogueVehicles] = useState<Vehicle[]>([]);
 
   const [loading, setLoading] = useState(true);
   const [currency, setCurrency] = useState<Currency>('EUR');
@@ -224,10 +228,12 @@ export default function App() {
       const queryParams = new URLSearchParams();
       if (filters.searchQuery) queryParams.set('q', filters.searchQuery);
       if (filters.brand && filters.brand !== 'All') queryParams.set('brand', filters.brand);
+      if (filters.model) queryParams.set('model', filters.model);
       if (filters.category && filters.category !== 'All') queryParams.set('category', filters.category);
       if (filters.condition && filters.condition !== 'All') queryParams.set('condition', filters.condition);
       if (filters.fuel && filters.fuel !== 'All') queryParams.set('fuel', filters.fuel);
       if (filters.transmission && filters.transmission !== 'All') queryParams.set('transmission', filters.transmission);
+      if (filters.minPrice) queryParams.set('minPrice', String(filters.minPrice));
       if (filters.maxPrice) queryParams.set('maxPrice', String(filters.maxPrice));
       if (filters.city && filters.city !== 'All') queryParams.set('city', filters.city);
       if (filters.sortBy) queryParams.set('sortBy', filters.sortBy);
@@ -236,6 +242,10 @@ export default function App() {
       const data = await res.json();
       if (Array.isArray(data)) {
         setVehicles(data);
+        const hasActiveFilter = ['q', 'brand', 'model', 'category', 'condition', 'fuel', 'transmission', 'minPrice', 'maxPrice', 'city'].some(
+          (key) => queryParams.has(key),
+        );
+        if (!hasActiveFilter) setCatalogueVehicles(data);
       }
     } catch (err) {
       console.error('Error fetching vehicles:', err);
@@ -706,6 +716,7 @@ export default function App() {
         const res = await fetch(`/api/vehicles/${deleteConfirmation.id}`, { method: 'DELETE' });
         if (res.ok) {
           setVehicles((prev) => prev.filter((v) => v.id !== deleteConfirmation.id));
+          setCatalogueVehicles((prev) => prev.filter((v) => v.id !== deleteConfirmation.id));
           if (selectedVehicle?.id === deleteConfirmation.id) {
             setSelectedVehicle(null);
           }
@@ -1063,33 +1074,83 @@ export default function App() {
         </div>
       )}
 
+      {/* Avis de nouvelle version (service worker en attente) */}
+      <UpdateAvailableNotice />
+
       {/* Main View Area Switcher */}
       {viewMode === 'marketplace' || (viewMode === 'dashboard' && role !== 'admin') ? (
         <main className="flex-1 pb-28 md:pb-16 animate-fade-in-up">
-          <HeroSlider
-            vehicles={vehicles}
-            currency={currency}
-            onSelectVehicle={handleSelectVehicle}
-            favoritesSet={favoritesSet}
-            onToggleFavorite={handleToggleFavorite}
-          />
-
-          <QuickSearchBox
+          <HomeSearchPanel
             filters={filters}
             setFilters={setFilters}
-            language={language}
-            vehicles={vehicles}
+            vehicles={catalogueVehicles.length > 0 ? catalogueVehicles : vehicles}
             currency={currency}
-            onSelectVehicle={handleSelectVehicle}
+            totalResults={catalogueVehicles.length > 0 ? catalogueVehicles.length : vehicles.length}
             onSearch={fetchVehicles}
-            onReset={() => setFilters({ condition: 'All' })}
-            totalResults={vehicles.length}
+            onReset={() => setFilters({ condition: 'All', sortBy: 'recent' })}
           />
+
+          <CategoryShowcase
+            vehicles={catalogueVehicles.length > 0 ? catalogueVehicles : vehicles}
+            activeCategory={filters.category}
+            onSelect={(category) => {
+              setFilters((prev) => ({ ...prev, category: category as VehicleFilter['category'] }));
+              window.setTimeout(() => {
+                document.getElementById('vehicle-results')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              }, 80);
+            }}
+          />
+
+          {!showFavoritesOnly && (
+            <>
+              <HomeFeaturedSection
+                id="home-featured-used"
+                title="Véhicules d'occasion"
+                subtitle="Une sélection de véhicules d'occasion disponibles tout de suite."
+                seeAllLabel="Tous les véhicules d'occasion"
+                vehicles={vehicles.filter((v) => v.condition === 'Occasion')}
+                currency={currency}
+                favoritesSet={favoritesSet}
+                compareSet={compareSet}
+                onToggleFavorite={handleToggleFavorite}
+                onToggleCompare={handleToggleCompare}
+                onSelectVehicle={handleSelectVehicle}
+                onStartChat={handleStartChatWithSeller}
+                onSeeAll={() => {
+                  setFilters((prev) => ({ ...prev, condition: 'Occasion' }));
+                  window.setTimeout(() => {
+                    document.getElementById('vehicle-results')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  }, 80);
+                }}
+              />
+              <HomeFeaturedSection
+                id="home-featured-new"
+                title="Véhicules neufs"
+                subtitle="Des véhicules neufs, prêts à être livrés."
+                seeAllLabel="Tous les véhicules neufs"
+                vehicles={vehicles.filter((v) => v.condition === 'Neuf')}
+                currency={currency}
+                favoritesSet={favoritesSet}
+                compareSet={compareSet}
+                onToggleFavorite={handleToggleFavorite}
+                onToggleCompare={handleToggleCompare}
+                onSelectVehicle={handleSelectVehicle}
+                onStartChat={handleStartChatWithSeller}
+                onSeeAll={() => {
+                  setFilters((prev) => ({ ...prev, condition: 'Neuf' }));
+                  window.setTimeout(() => {
+                    document.getElementById('vehicle-results')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  }, 80);
+                }}
+              />
+            </>
+          )}
 
           <InstallAppCard />
 
           <VehicleGrid
             vehicles={showFavoritesOnly ? vehicles.filter((v) => favoritesSet.has(v.id)) : vehicles}
+            allVehicles={catalogueVehicles}
             currency={currency}
             language={language}
             filters={filters}

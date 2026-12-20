@@ -75,21 +75,19 @@ export const VehicleCard: React.FC<VehicleCardProps> = ({
     return (
       <div
         onClick={() => onSelectVehicle(vehicle)}
-        className="group relative bg-white rounded-2xl shadow-2xs hover:shadow-md transition-all duration-200 overflow-hidden cursor-pointer flex flex-col sm:flex-row items-stretch gap-3 sm:gap-4 p-3 sm:p-3.5"
+        className="group relative bg-white rounded-2xl border border-slate-200 shadow-2xs hover:shadow-md hover:border-slate-300 transition-all duration-200 overflow-hidden cursor-pointer flex flex-row items-stretch gap-3 sm:gap-4 p-2.5 sm:p-3.5"
       >
-        {/* Left/Top Image Container with Carousel */}
-        <div className="relative w-full sm:w-52 md:w-60 shrink-0 aspect-[16/10] sm:aspect-[4/3] rounded-xl overflow-hidden bg-slate-900">
+        {/* Left Image Container with Carousel — format compact sur téléphone */}
+        <div className="relative w-28 h-24 sm:w-52 sm:h-auto sm:aspect-[4/3] shrink-0 rounded-xl overflow-hidden bg-slate-900">
           <img
             src={images[currentImgIndex] || images[0]}
             alt={vehicle.title}
             className="w-full h-full object-cover group-hover:scale-103 transition-transform duration-300"
             referrerPolicy="no-referrer"
           />
-          <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-black/20" />
-
           {/* Carousel Prev/Next Buttons */}
           {images.length > 1 && (
-            <div className="absolute inset-0 flex items-center justify-between px-2 opacity-0 group-hover:opacity-100 transition-opacity duration-150 pointer-events-none z-20">
+            <div className="absolute inset-0 hidden sm:flex items-center justify-between px-2 opacity-0 group-hover:opacity-100 transition-opacity duration-150 pointer-events-none z-20">
               <button
                 onClick={handlePrevImg}
                 className="pointer-events-auto w-6 h-6 rounded-full bg-black/60 hover:bg-black text-white flex items-center justify-center backdrop-blur shadow-xs"
@@ -170,7 +168,7 @@ export const VehicleCard: React.FC<VehicleCardProps> = ({
 
         {/* Right Content Details */}
         <div className="flex-1 flex flex-col justify-between py-0.5 min-w-0">
-          <div className="space-y-2">
+          <div className="space-y-1.5 sm:space-y-2">
             <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-1 sm:gap-3">
               <h4 className="min-w-0 font-semibold text-sm sm:text-base text-slate-900 group-hover:text-emerald-600 transition-colors line-clamp-2">
                 {vehicle.title}
@@ -222,7 +220,7 @@ export const VehicleCard: React.FC<VehicleCardProps> = ({
           </div>
 
           {/* Footer Price & Action */}
-          <div className="pt-2 sm:pt-3 mt-2 flex items-center justify-between gap-3">
+          <div className="hidden sm:flex pt-2 sm:pt-3 mt-2 items-center justify-between gap-3">
             <span className="text-xs text-slate-500 font-medium">
               {vehicle.specs?.warrantyMonths ? `Garantie ${vehicle.specs.warrantyMonths} mois` : 'Véhicule certifié'}
             </span>

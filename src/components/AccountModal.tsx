@@ -118,6 +118,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
 
   useEffect(() => {
     if (!isOpen) {
+      setShowInstallGuide(false);
       setError(null);
       setPassword('');
       setSignedInNotice(null);

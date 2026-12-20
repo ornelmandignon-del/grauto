@@ -13,6 +13,10 @@ const INSTALLED_KEY = 'grauto:pwa-installed';
 let deferredPrompt: BeforeInstallPromptEvent | null = null;
 let started = false;
 const listeners = new Set<() => void>();
+const updateListeners = new Set<() => void>();
+let updateWaiting = false;
+let updateAccepted = false;
+let reloading = false;
 
 function notify() {
   listeners.forEach((listener) => listener());
@@ -80,6 +84,50 @@ export function subscribePwaInstall(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
+/** Un nouveau service worker attend pour prendre le relais. */
+export function isPwaUpdateWaiting(): boolean {
+  return updateWaiting;
+}
+
+/** S'abonner à l'arrivée d'une nouvelle version. */
+export function subscribePwaUpdate(listener: () => void): () => void {
+  updateListeners.add(listener);
+  return () => updateListeners.delete(listener);
+}
+
+function notifyUpdate() {
+  updateListeners.forEach((listener) => listener());
+}
+
+function reloadForUpdate(): void {
+  if (reloading) return;
+  reloading = true;
+  window.location.reload();
+}
+
+/** Demande au nouveau service worker de prendre le relais, puis recharge la page. */
+export function applyPwaUpdate(): void {
+  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
+    window.location.reload();
+    return;
+  }
+  navigator.serviceWorker.ready
+    .then((registration) => {
+      const waiting = registration.waiting;
+      if (!waiting) {
+        reloadForUpdate();
+        return;
+      }
+      updateAccepted = true;
+      waiting.postMessage({ type: 'SKIP_WAITING' });
+      // Filet de sécurité : recharge la page si « controllerchange » ne vient pas.
+      window.setTimeout(() => {
+        if (updateAccepted) reloadForUpdate();
+      }, 3000);
+    })
+    .catch(() => reloadForUpdate());
+}
+
 /** À appeler une seule fois au démarrage de l'application. */
 export function setupPwa(): void {
   if (started || typeof window === 'undefined') return;
@@ -103,8 +151,30 @@ export function setupPwa(): void {
 
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('/sw.js').catch((error) => {
-        console.warn('Service worker non enregistré :', error);
+      navigator.serviceWorker
+        .register('/sw.js')
+        .then((registration) => {
+          const markWaiting = (worker: ServiceWorker | null | undefined) => {
+            if (worker && worker.state === 'installed' && navigator.serviceWorker.controller) {
+              updateWaiting = true;
+              notifyUpdate();
+            }
+          };
+          markWaiting(registration.waiting);
+          registration.addEventListener('updatefound', () => {
+            const newWorker = registration.installing;
+            if (!newWorker) return;
+            newWorker.addEventListener('statechange', () => {
+              if (newWorker.state === 'installed') markWaiting(newWorker);
+            });
+          });
+        })
+        .catch((error) => {
+          console.warn('Service worker non enregistré :', error);
+        });
+
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (updateAccepted) reloadForUpdate();
       });
     });
   }

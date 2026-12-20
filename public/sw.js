@@ -4,7 +4,7 @@
  * - Ne touche jamais aux routes /api (données et authentification toujours en réseau).
  * - Laisse passer les modules de développement Vite sans les intercepter.
  */
-const CACHE_NAME = 'grauto-pwa-v1';
+const CACHE_NAME = 'grauto-pwa-v2';
 const CORE_ASSETS = [
   '/',
   '/manifest.webmanifest',
@@ -19,8 +19,13 @@ self.addEventListener('install', (event) => {
       .open(CACHE_NAME)
       .then((cache) => cache.addAll(CORE_ASSETS))
       .catch(() => {})
-      .then(() => self.skipWaiting())
   );
+});
+
+// Le nouveau service worker attend que la page demande l'activation
+// (bouton « Recharger » de l'avis « Nouvelle version disponible »).
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') self.skipWaiting();
 });
 
 self.addEventListener('activate', (event) => {
