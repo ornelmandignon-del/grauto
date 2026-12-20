@@ -3,17 +3,19 @@ name: CI
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
 
 jobs:
   build:
-    name: Types et build
+    name: Types, build et tests
     runs-on: ubuntu-latest
     steps:
       - name: Récupérer le code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Installer Node.js 24
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: 24
 
@@ -25,3 +27,6 @@ jobs:
 
       - name: Construire l'application (npm run build)
         run: npm run build
+
+      - name: Lancer les tests (npm test)
+        run: npm test
