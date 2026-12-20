@@ -16,6 +16,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildServerBundle } from './helpers/build-server-bundle.mjs';
 import { Pool } from '@neondatabase/serverless';
 
 const require = createRequire(import.meta.url);
@@ -169,20 +170,7 @@ async function cleanupTestData() {
 before(async () => {
   if (skip) return;
   fs.rmSync(buildDir, { recursive: true, force: true });
-  execFileSync(
-    process.execPath,
-    [
-      require.resolve('esbuild/bin/esbuild'),
-      'server.ts',
-      '--bundle',
-      '--platform=node',
-      '--format=cjs',
-      '--packages=external',
-      '--log-level=warning',
-      `--outfile=${bundlePath}`,
-    ],
-    { cwd: projectRoot, stdio: 'inherit' },
-  );
+  buildServerBundle(projectRoot, bundlePath);
   pool = new Pool({ connectionString: databaseUrl });
   server = await startServer();
   // Deux comptes uniques suffisent : le client sert aussi au test de suppression.

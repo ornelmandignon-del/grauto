@@ -14,6 +14,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildServerBundle } from './helpers/build-server-bundle.mjs';
 
 const require = createRequire(import.meta.url);
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -49,20 +50,7 @@ async function waitForHealth(origin, child, getLog, timeoutMs = 30_000) {
 
 test('le serveur reste en vie après une requête vers une base injoignable', async () => {
   fs.rmSync(buildDir, { recursive: true, force: true });
-  execFileSync(
-    process.execPath,
-    [
-      require.resolve('esbuild/bin/esbuild'),
-      'server.ts',
-      '--bundle',
-      '--platform=node',
-      '--format=cjs',
-      '--packages=external',
-      '--log-level=warning',
-      '--outfile=.test-build-db-guard/server.cjs',
-    ],
-    { cwd: projectRoot, stdio: 'inherit' },
-  );
+  buildServerBundle(projectRoot, '.test-build-db-guard/server.cjs');
 
   const port = await freeLoopbackPort();
   const origin = `http://127.0.0.1:${port}`;

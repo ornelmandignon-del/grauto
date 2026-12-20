@@ -20,6 +20,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildServerBundle } from '../tests/helpers/build-server-bundle.mjs';
 import { Pool } from '@neondatabase/serverless';
 
 const require = createRequire(import.meta.url);
@@ -75,20 +76,7 @@ const ko = (label, detail) => {
 };
 
 fs.rmSync(buildDir, { recursive: true, force: true });
-execFileSync(
-  process.execPath,
-  [
-    require.resolve('esbuild/bin/esbuild'),
-    'server.ts',
-    '--bundle',
-    '--platform=node',
-    '--format=cjs',
-    '--packages=external',
-    '--log-level=warning',
-    '--outfile=.check-build/server.cjs',
-  ],
-  { cwd: projectRoot, stdio: 'inherit' }
-);
+buildServerBundle(projectRoot, '.check-build/server.cjs');
 
 const child = spawn(process.execPath, [path.join(buildDir, 'server.cjs')], {
   cwd: workDir,

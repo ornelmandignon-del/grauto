@@ -22,6 +22,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildServerBundle } from './helpers/build-server-bundle.mjs';
 import { Pool } from '@neondatabase/serverless';
 
 const require = createRequire(import.meta.url);
@@ -205,22 +206,8 @@ before(async () => {
 
   sql = new Pool({ connectionString: testDatabaseUrl });
 
-  const esbuildBin = require.resolve('esbuild/bin/esbuild');
   fs.rmSync(buildDir, { recursive: true, force: true });
-  execFileSync(
-    process.execPath,
-    [
-      esbuildBin,
-      'server.ts',
-      '--bundle',
-      '--platform=node',
-      '--format=cjs',
-      '--packages=external',
-      '--log-level=warning',
-      '--outfile=.test-build-media/server.cjs',
-    ],
-    { cwd: projectRoot, stdio: 'inherit' }
-  );
+  buildServerBundle(projectRoot, '.test-build-media/server.cjs');
 
   server = await startServer(testDatabaseUrl);
 });

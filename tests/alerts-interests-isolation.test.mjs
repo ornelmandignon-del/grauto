@@ -16,6 +16,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildServerBundle } from './helpers/build-server-bundle.mjs';
 
 const require = createRequire(import.meta.url);
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -93,20 +94,7 @@ function api(method, routePath, { device, body } = {}) {
 
 before(() => {
   fs.rmSync(buildDir, { recursive: true, force: true });
-  execFileSync(
-    process.execPath,
-    [
-      require.resolve('esbuild/bin/esbuild'),
-      'server.ts',
-      '--bundle',
-      '--platform=node',
-      '--format=cjs',
-      '--packages=external',
-      '--log-level=warning',
-      `--outfile=${bundlePath}`,
-    ],
-    { cwd: projectRoot, stdio: 'inherit' },
-  );
+  buildServerBundle(projectRoot, bundlePath);
 });
 
 after(() => {

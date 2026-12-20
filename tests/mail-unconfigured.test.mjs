@@ -17,6 +17,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildServerBundle } from './helpers/build-server-bundle.mjs';
 
 const require = createRequire(import.meta.url);
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -59,20 +60,7 @@ const PROHIBITED_PROMISES = /vient d'être envoyé|vient d’être envoyé|e-mai
 test('inscription et réinitialisation sûres sans RESEND_API_KEY', { skip }, async () => {
   const bundleDir = path.join(projectRoot, '.test-build-mail');
   fs.rmSync(bundleDir, { recursive: true, force: true });
-  execFileSync(
-    process.execPath,
-    [
-      require.resolve('esbuild/bin/esbuild'),
-      'server.ts',
-      '--bundle',
-      '--platform=node',
-      '--format=cjs',
-      '--packages=external',
-      '--log-level=warning',
-      '--outfile=.test-build-mail/server.cjs',
-    ],
-    { cwd: projectRoot, stdio: 'inherit' }
-  );
+  buildServerBundle(projectRoot, '.test-build-mail/server.cjs');
 
   const port = await freePort();
   const origin = `http://127.0.0.1:${port}`;
