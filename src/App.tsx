@@ -1086,7 +1086,6 @@ export default function App() {
             filters={filters}
             setFilters={setFilters}
             vehicles={catalogueVehicles.length > 0 ? catalogueVehicles : vehicles}
-            currency={currency}
             totalResults={catalogueVehicles.length > 0 ? catalogueVehicles.length : vehicles.length}
             onSearch={fetchVehicles}
             onReset={() => setFilters({ condition: 'All', sortBy: 'recent' })}

@@ -103,9 +103,9 @@ export const VehicleCard: React.FC<VehicleCardProps> = ({
             </div>
           )}
 
-          {/* Carousel dots indicators */}
+          {/* Carousel dots indicators (bureau uniquement : sur téléphone, pas de flèches) */}
           {images.length > 1 && (
-            <div className="absolute bottom-2 left-0 right-0 flex justify-center space-x-1 z-20 pointer-events-none">
+            <div className="absolute bottom-2 left-0 right-0 hidden sm:flex justify-center space-x-1 z-20 pointer-events-none">
               {images.slice(0, 5).map((_, idx) => (
                 <span
                   key={idx}
@@ -137,32 +137,28 @@ export const VehicleCard: React.FC<VehicleCardProps> = ({
             </span>
           </div>
 
-          {/* Floating Quick Action Buttons */}
+          {/* Boutons favori et comparer */}
           <div className="absolute bottom-2 right-2 z-10 flex items-center gap-1">
-            <motion.button
-              whileTap={{ scale: 0.82 }}
-              onClick={handleFavoriteClick}
-              className={`relative p-1.5 rounded-lg backdrop-blur transition-colors duration-200 ${
+            <button
+              type="button"
+              onClick={(e) => onToggleFavorite(vehicle.id, e)}
+              className={`p-1.5 rounded-lg backdrop-blur transition-colors duration-200 active:scale-90 ${
                 isFavorite ? 'bg-rose-500 text-white shadow-sm' : 'bg-black/50 text-white hover:bg-black/80'
               }`}
               title={isFavorite ? 'Retirer des favoris' : 'Ajouter aux favoris'}
             >
               <Heart className={`w-3.5 h-3.5 ${isFavorite ? 'fill-current' : ''}`} />
-            </motion.button>
+            </button>
             <button
+              type="button"
               onClick={(e) => onToggleCompare(vehicle.id, e)}
-              className={`p-1.5 rounded-lg backdrop-blur transition-all ${
+              className={`p-1.5 rounded-lg backdrop-blur transition-all active:scale-90 ${
                 isCompared ? 'bg-amber-500 text-white shadow-xs' : 'bg-black/50 text-white hover:bg-black/80'
               }`}
               title="Comparer"
             >
               <Scale className="w-3.5 h-3.5" />
             </button>
-          </div>
-
-          {/* Category */}
-          <div className="absolute bottom-2 left-2 z-10">
-            <p className="text-[10px] font-normal text-white/80 uppercase tracking-wider">{vehicle.category}</p>
           </div>
         </div>
 
@@ -180,8 +176,8 @@ export const VehicleCard: React.FC<VehicleCardProps> = ({
 
             <div className="flex items-center gap-1.5 text-xs text-slate-500">
               <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-              <span>
-                {vehicle.location?.city || 'France'}
+              <span className="truncate">
+                {vehicle.category} · {vehicle.location?.city || 'France'}
                 {vehicle.location?.zipCode ? ` (${vehicle.location.zipCode})` : ''}
               </span>
             </div>

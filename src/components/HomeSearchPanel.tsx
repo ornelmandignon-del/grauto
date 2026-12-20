@@ -1,13 +1,11 @@
 import React, { useMemo } from 'react';
 import { Search, RotateCcw, Car, Tag, Wallet, ShieldCheck, SlidersHorizontal } from 'lucide-react';
-import { Vehicle, VehicleFilter, Currency, VehicleCondition } from '../types';
-import { formatPrice } from '../utils/formatters';
+import { Vehicle, VehicleFilter, VehicleCondition } from '../types';
 
 interface HomeSearchPanelProps {
   filters: VehicleFilter;
   setFilters: React.Dispatch<React.SetStateAction<VehicleFilter>>;
   vehicles: Vehicle[];
-  currency: Currency;
   totalResults: number;
   onSearch: () => void;
   onReset: () => void;
@@ -37,7 +35,6 @@ export const HomeSearchPanel: React.FC<HomeSearchPanelProps> = ({
   filters,
   setFilters,
   vehicles,
-  currency,
   totalResults,
   onSearch,
   onReset,
@@ -68,12 +65,8 @@ export const HomeSearchPanel: React.FC<HomeSearchPanelProps> = ({
     return Array.from(set).sort((a, b) => a.localeCompare(b, 'fr'));
   }, [vehicles, filters.brand]);
 
-  const priceRangeId = useMemo(() => {
-    const found = PRICE_RANGES.find(
-      (range) => (range.min ?? undefined) === (filters.minPrice ?? undefined) && (range.max ?? undefined) === (filters.maxPrice ?? undefined),
-    );
-    return found ? found.id : 'all';
-  }, [filters.minPrice, filters.maxPrice]);
+  const priceRangeId =
+    PRICE_RANGES.find((range) => range.min === filters.minPrice && range.max === filters.maxPrice)?.id ?? 'all';
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -84,7 +77,7 @@ export const HomeSearchPanel: React.FC<HomeSearchPanelProps> = ({
   };
 
   const handleBrandChange = (brand: string) => {
-    setFilters((prev) => ({ ...prev, brand: brand === 'All' ? 'All' : brand, model: undefined }));
+    setFilters((prev) => ({ ...prev, brand, model: undefined }));
   };
 
   const handlePriceChange = (id: string) => {
@@ -214,10 +207,7 @@ export const HomeSearchPanel: React.FC<HomeSearchPanelProps> = ({
           </div>
 
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs text-slate-500">
-              Affinez par marque, modèle, prix et état.
-              {filters.maxPrice ? ` Budget max : ${formatPrice(filters.maxPrice, currency)}.` : ''}
-            </span>
+            <span className="text-xs text-slate-500">Affinez par marque, modèle, prix et état.</span>
             <div className="flex items-center gap-3">
               <button
                 type="button"

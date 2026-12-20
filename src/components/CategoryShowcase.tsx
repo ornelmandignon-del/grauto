@@ -32,6 +32,13 @@ export const CategoryShowcase: React.FC<CategoryShowcaseProps> = ({ vehicles, ac
 
   if (categories.length === 0) return null;
 
+  // La tuile « Toutes » est ajoutée en tête pour partager le même rendu.
+  const tiles = [{ name: 'All', label: 'Toutes', count: vehicles.length }, ...categories.map((c) => ({ ...c, label: c.name }))]
+    .map((tile) => ({
+      ...tile,
+      Icon: tile.name === 'All' ? Car : getCategoryLucideIcon(tile.name),
+    }));
+
   return (
     <section aria-label="Catégories de véhicules" className="max-w-7xl mx-auto px-4 sm:px-6 pt-6 pb-2 w-full">
       <div className="flex items-end justify-between gap-3 mb-3">
@@ -51,15 +58,14 @@ export const CategoryShowcase: React.FC<CategoryShowcaseProps> = ({ vehicles, ac
       </div>
 
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7 gap-2.5">
-        {categories.map(({ name, count }) => {
-          const Icon = getCategoryLucideIcon(name);
+        {tiles.map(({ name, label, count, Icon }) => {
           const isActive = active === name;
           return (
             <button
               key={name}
               type="button"
-              id={`category-tile-${name}`}
-              onClick={() => onSelect(isActive ? 'All' : name)}
+              id={name === 'All' ? 'category-tile-all' : `category-tile-${name}`}
+              onClick={() => onSelect(isActive && name !== 'All' ? 'All' : name)}
               aria-pressed={isActive}
               className={`group flex items-center gap-3 rounded-2xl border p-3 text-left transition ${
                 isActive
@@ -69,13 +75,15 @@ export const CategoryShowcase: React.FC<CategoryShowcaseProps> = ({ vehicles, ac
             >
               <span
                 className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                  isActive ? 'bg-white/15 text-white' : 'bg-slate-100 text-slate-700 group-hover:bg-blue-50 group-hover:text-blue-700'
+                  isActive
+                    ? 'bg-white/15 text-white'
+                    : 'bg-slate-100 text-slate-700 group-hover:bg-blue-50 group-hover:text-blue-700'
                 }`}
               >
                 <Icon className="w-4 h-4" />
               </span>
               <span className="min-w-0">
-                <span className="block text-sm font-medium truncate">{name}</span>
+                <span className="block text-sm font-medium truncate">{label}</span>
                 <span className={`block text-[11px] ${isActive ? 'text-white/70' : 'text-slate-500'}`}>
                   {count} annonce{count > 1 ? 's' : ''}
                 </span>
@@ -83,31 +91,6 @@ export const CategoryShowcase: React.FC<CategoryShowcaseProps> = ({ vehicles, ac
             </button>
           );
         })}
-        <button
-          type="button"
-          id="category-tile-all"
-          onClick={() => onSelect('All')}
-          aria-pressed={active === 'All'}
-          className={`group flex items-center gap-3 rounded-2xl border p-3 text-left transition ${
-            active === 'All'
-              ? 'bg-slate-900 border-slate-900 text-white shadow-sm'
-              : 'bg-white border-slate-200 text-slate-900 hover:border-slate-400 hover:shadow-sm'
-          }`}
-        >
-          <span
-            className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-              active === 'All' ? 'bg-white/15 text-white' : 'bg-slate-100 text-slate-700 group-hover:bg-blue-50 group-hover:text-blue-700'
-            }`}
-          >
-            <Car className="w-4 h-4" />
-          </span>
-          <span className="min-w-0">
-            <span className="block text-sm font-medium">Toutes</span>
-            <span className={`block text-[11px] ${active === 'All' ? 'text-white/70' : 'text-slate-500'}`}>
-              {vehicles.length} annonce{vehicles.length > 1 ? 's' : ''}
-            </span>
-          </span>
-        </button>
       </div>
     </section>
   );
