@@ -38,7 +38,7 @@ export const HomeFeaturedSection: React.FC<HomeFeaturedSectionProps> = ({
 
   return (
     <section id={id} className="max-w-7xl mx-auto px-4 sm:px-6 pt-6 w-full">
-      <div className="flex items-end justify-between gap-3 mb-4">
+      <div className="flex flex-col items-start gap-2 sm:flex-row sm:items-end sm:justify-between sm:gap-3 mb-4">
         <div>
           <h2 className="text-lg sm:text-xl font-semibold tracking-tight text-slate-900">{title}</h2>
           {subtitle && <p className="text-xs sm:text-sm text-slate-500 mt-0.5">{subtitle}</p>}

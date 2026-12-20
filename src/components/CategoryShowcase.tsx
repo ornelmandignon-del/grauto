@@ -68,6 +68,8 @@ export const CategoryShowcase: React.FC<CategoryShowcaseProps> = ({ vehicles, ac
               onClick={() => onSelect(isActive && name !== 'All' ? 'All' : name)}
               aria-pressed={isActive}
               className={`group flex items-center gap-3 rounded-2xl border p-3 text-left transition ${
+                name === 'All' ? 'col-span-2 sm:col-span-1' : ''
+              } ${
                 isActive
                   ? 'bg-slate-900 border-slate-900 text-white shadow-sm'
                   : 'bg-white border-slate-200 text-slate-900 hover:border-slate-400 hover:shadow-sm'

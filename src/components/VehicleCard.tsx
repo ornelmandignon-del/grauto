@@ -176,7 +176,7 @@ export const VehicleCard: React.FC<VehicleCardProps> = ({
 
             <div className="flex items-center gap-1.5 text-xs text-slate-500">
               <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-              <span className="truncate">
+              <span className="leading-snug">
                 {vehicle.category} · {vehicle.location?.city || 'France'}
                 {vehicle.location?.zipCode ? ` (${vehicle.location.zipCode})` : ''}
               </span>
