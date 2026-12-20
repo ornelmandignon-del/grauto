@@ -19,6 +19,7 @@ jobs:
         with:
           node-version: 24
           cache: 'npm'
+          check-latest: false
 
       - name: Installer les dépendances
         run: npm install --no-audit --no-fund
