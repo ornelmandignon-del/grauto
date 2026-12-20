@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { Search, RotateCcw, Car, Tag, Wallet, ShieldCheck } from 'lucide-react';
+import { Search, RotateCcw, Car, Tag, Wallet, ShieldCheck, SlidersHorizontal } from 'lucide-react';
 import { Vehicle, VehicleFilter, Currency, VehicleCondition } from '../types';
 import { formatPrice } from '../utils/formatters';
 
@@ -11,6 +11,7 @@ interface HomeSearchPanelProps {
   totalResults: number;
   onSearch: () => void;
   onReset: () => void;
+  onOpenFilters: () => void;
 }
 
 interface PriceRange {
@@ -40,6 +41,7 @@ export const HomeSearchPanel: React.FC<HomeSearchPanelProps> = ({
   totalResults,
   onSearch,
   onReset,
+  onOpenFilters,
 }) => {
   // Marques réelles du catalogue, triées par nombre d'annonces.
   const brands = useMemo(() => {
@@ -216,14 +218,25 @@ export const HomeSearchPanel: React.FC<HomeSearchPanelProps> = ({
               Affinez par marque, modèle, prix et état.
               {filters.maxPrice ? ` Budget max : ${formatPrice(filters.maxPrice, currency)}.` : ''}
             </span>
-            <button
-              type="button"
-              onClick={onReset}
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 transition"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              Effacer les critères
-            </button>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                id="home-open-filters-btn"
+                onClick={onOpenFilters}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-800 transition"
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                Tous les filtres
+              </button>
+              <button
+                type="button"
+                onClick={onReset}
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 transition"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                Effacer les critères
+              </button>
+            </div>
           </div>
         </form>
       </div>

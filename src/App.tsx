@@ -21,6 +21,7 @@ import {
 import { Header } from './components/Header';
 import { MobileDock, MobileTab } from './components/MobileDock';
 import { HomeSearchPanel } from './components/HomeSearchPanel';
+import { AdvancedFiltersDrawer } from './components/AdvancedFiltersDrawer';
 import { CategoryShowcase } from './components/CategoryShowcase';
 import { HomeFeaturedSection } from './components/HomeFeaturedSection';
 import { InstallAppCard } from './components/InstallAppCard';
@@ -139,6 +140,7 @@ export default function App() {
   // La messagerie demande une session : même condition pour le bouton, le drawer et les appels.
   const canUseChat = !!accountUserId;
   const [isAccountOpen, setIsAccountOpen] = useState(false);
+  const [isFiltersDrawerOpen, setIsFiltersDrawerOpen] = useState(false);
 
   // Rôle réel du compte : décidé par le serveur, jamais par le navigateur.
   useEffect(() => {
@@ -1086,6 +1088,19 @@ export default function App() {
             vehicles={catalogueVehicles.length > 0 ? catalogueVehicles : vehicles}
             currency={currency}
             totalResults={catalogueVehicles.length > 0 ? catalogueVehicles.length : vehicles.length}
+            onSearch={fetchVehicles}
+            onReset={() => setFilters({ condition: 'All', sortBy: 'recent' })}
+            onOpenFilters={() => setIsFiltersDrawerOpen(true)}
+          />
+
+          <AdvancedFiltersDrawer
+            isOpen={isFiltersDrawerOpen}
+            onClose={() => setIsFiltersDrawerOpen(false)}
+            filters={filters}
+            setFilters={setFilters}
+            vehicles={catalogueVehicles.length > 0 ? catalogueVehicles : vehicles}
+            language={language}
+            totalResults={vehicles.length}
             onSearch={fetchVehicles}
             onReset={() => setFilters({ condition: 'All', sortBy: 'recent' })}
           />
