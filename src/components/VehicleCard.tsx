@@ -137,8 +137,8 @@ export const VehicleCard: React.FC<VehicleCardProps> = ({
             </span>
           </div>
 
-          {/* Boutons favori et comparer */}
-          <div className="absolute bottom-2 right-2 z-10 flex items-center gap-1">
+          {/* Boutons favori et comparer (bureau : sur la photo ; téléphone : rangée dédiée sous le texte) */}
+          <div className="absolute bottom-2 right-2 z-10 hidden sm:flex items-center gap-1">
             <button
               type="button"
               onClick={(e) => onToggleFavorite(vehicle.id, e)}
@@ -243,6 +243,36 @@ export const VehicleCard: React.FC<VehicleCardProps> = ({
                 <ArrowUpRight className="w-3.5 h-3.5" />
               </button>
             </div>
+          </div>
+
+          {/* Téléphone : boutons dédiés, 40 × 40 px, hors de la photo */}
+          <div className="flex sm:hidden items-center justify-end gap-2 pt-1">
+            <button
+              type="button"
+              onClick={(e) => onToggleFavorite(vehicle.id, e)}
+              aria-label={isFavorite ? 'Retirer des favoris' : 'Ajouter aux favoris'}
+              aria-pressed={isFavorite}
+              className={`w-10 h-10 rounded-xl border flex items-center justify-center transition active:scale-95 ${
+                isFavorite
+                  ? 'bg-rose-500 border-rose-500 text-white'
+                  : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              <Heart className={`w-4 h-4 ${isFavorite ? 'fill-current' : ''}`} />
+            </button>
+            <button
+              type="button"
+              onClick={(e) => onToggleCompare(vehicle.id, e)}
+              aria-label={isCompared ? 'Retirer de la comparaison' : 'Comparer'}
+              aria-pressed={isCompared}
+              className={`w-10 h-10 rounded-xl border flex items-center justify-center transition active:scale-95 ${
+                isCompared
+                  ? 'bg-amber-500 border-amber-500 text-white'
+                  : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              <Scale className="w-4 h-4" />
+            </button>
           </div>
         </div>
       </div>
