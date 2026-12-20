@@ -1,7 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Download, Smartphone, Share, MoreVertical, Monitor } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import { canInstallPwa, isPwaStandalone, promptPwaInstall, subscribePwaInstall } from '../utils/pwa';
+import { canInstallPwa, isPwaInstalled, promptPwaInstall, subscribePwaInstall } from '../utils/pwa';
 
 type Platform = 'ios' | 'android' | 'desktop';
 type Mode = 'native' | 'guide' | 'hidden';
@@ -14,7 +14,7 @@ function detectPlatform(): Platform {
 }
 
 function currentMode(): Mode {
-  if (isPwaStandalone()) return 'hidden';
+  if (isPwaInstalled()) return 'hidden';
   return canInstallPwa() ? 'native' : 'guide';
 }
 
@@ -55,6 +55,7 @@ export const InstallAppCard: React.FC = () => {
   const [platform] = useState<Platform>(detectPlatform);
   const [installing, setInstalling] = useState(false);
   const [showGuide, setShowGuide] = useState(false);
+  const busyRef = useRef(false);
 
   useEffect(() => {
     const refresh = () => setMode(currentMode());
@@ -68,13 +69,20 @@ export const InstallAppCard: React.FC = () => {
   const GuideIcon = guide.icon;
 
   const handleDownload = async () => {
+    // Bloque un second clic tant que la boîte native est ouverte.
+    if (busyRef.current) return;
     if (mode === 'guide') {
       setShowGuide((v) => !v);
       return;
     }
+    busyRef.current = true;
     setInstalling(true);
-    await promptPwaInstall();
-    setInstalling(false);
+    try {
+      await promptPwaInstall();
+    } finally {
+      busyRef.current = false;
+      setInstalling(false);
+    }
   };
 
   return (

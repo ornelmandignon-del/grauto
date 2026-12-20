@@ -8,6 +8,8 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
 }
 
+const INSTALLED_KEY = 'grauto:pwa-installed';
+
 let deferredPrompt: BeforeInstallPromptEvent | null = null;
 let started = false;
 const listeners = new Set<() => void>();
@@ -22,6 +24,24 @@ export function isPwaStandalone(): boolean {
     window.matchMedia('(display-mode: standalone)').matches ||
     (window.navigator as { standalone?: boolean }).standalone === true
   );
+}
+
+/** L'application a été installée (mode autonome ou souvenir laissé dans le navigateur). */
+export function isPwaInstalled(): boolean {
+  if (isPwaStandalone()) return true;
+  try {
+    return localStorage.getItem(INSTALLED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function rememberInstalled(): void {
+  try {
+    localStorage.setItem(INSTALLED_KEY, '1');
+  } catch {
+    // Stockage indisponible (navigation privée, etc.) : on ignore.
+  }
 }
 
 /** L'installation est proposable tout de suite par le navigateur. */
@@ -64,8 +84,12 @@ export function setupPwa(): void {
 
   window.addEventListener('appinstalled', () => {
     deferredPrompt = null;
+    rememberInstalled();
     notify();
   });
+
+  // Application déjà installée : on garde le souvenir pour les onglets normaux.
+  if (isPwaStandalone()) rememberInstalled();
 
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
