@@ -33,6 +33,8 @@ export interface MailMessage {
   subject: string;
   html: string;
   text: string;
+  /** En-têtes supplémentaires (ex. List-Unsubscribe pour les alertes). */
+  headers?: Record<string, string>;
 }
 
 /** Envoie un e-mail. Lève une erreur explicite si l'envoi échoue. */
@@ -56,6 +58,7 @@ export async function sendMail(message: MailMessage): Promise<void> {
       subject: message.subject,
       html: message.html,
       text: message.text,
+      ...(message.headers && Object.keys(message.headers).length > 0 ? { headers: message.headers } : {}),
     }),
   });
 
@@ -85,6 +88,7 @@ interface EmailLayoutParams {
   secondaryLabel?: string;
   secondaryUrl?: string;
   note: string;
+  unsubscribeUrl?: string;
 }
 
 /**
@@ -100,6 +104,7 @@ export function renderEmailLayout({
   secondaryLabel,
   secondaryUrl,
   note,
+  unsubscribeUrl,
 }: EmailLayoutParams): string {
   const safeUrl = escapeHtml(buttonUrl);
   const secondary = secondaryUrl
@@ -133,6 +138,13 @@ export function renderEmailLayout({
                   <a href="${safeUrl}" style="color:#0f172a;">${safeUrl}</a>
                 </p>
                 <p style="margin:0;font-size:12px;line-height:18px;color:#64748b;border-top:1px solid #e2e8f0;padding-top:16px;">${escapeHtml(note)}</p>
+                ${
+                  unsubscribeUrl
+                    ? `<p style="margin:12px 0 0;font-size:12px;line-height:18px;">
+                  <a href="${escapeHtml(unsubscribeUrl)}" style="color:#0f172a;text-decoration:underline;font-weight:bold;">Se désinscrire de cette alerte</a>
+                </p>`
+                    : ''
+                }
               </td>
             </tr>
             <tr>
@@ -236,6 +248,7 @@ export function renderPriceDropAlertEmail(params: {
   targetPrice?: number;
   vehicleUrl: string;
   alertsUrl: string;
+  unsubscribeUrl?: string;
 }): RenderedEmail {
   const drop = Math.max(0, params.oldPrice - params.newPrice);
   const dropPercent = params.oldPrice > 0 ? Math.round((drop / params.oldPrice) * 100) : 0;
@@ -260,6 +273,7 @@ export function renderPriceDropAlertEmail(params: {
       secondaryLabel: 'Gérer mes alertes',
       secondaryUrl: params.alertsUrl,
       note,
+      unsubscribeUrl: params.unsubscribeUrl,
     }),
     text: [
       greeting,
@@ -268,6 +282,7 @@ export function renderPriceDropAlertEmail(params: {
       '',
       `Voir le véhicule : ${params.vehicleUrl}`,
       `Gérer mes alertes : ${params.alertsUrl}`,
+      ...(params.unsubscribeUrl ? [`Se désinscrire de cette alerte : ${params.unsubscribeUrl}`] : []),
       '',
       note,
       '',
@@ -282,6 +297,7 @@ export function renderAlertDigestEmail(params: {
   items: Array<{ title: string; detail: string; url: string }>;
   appUrl: string;
   alertsUrl: string;
+  unsubscribeUrl?: string;
 }): RenderedEmail {
   const label = params.frequency === 'weekly' ? 'hebdomadaire' : 'quotidien';
   const greeting = 'Bonjour,';
@@ -303,6 +319,7 @@ export function renderAlertDigestEmail(params: {
       secondaryLabel: 'Gérer mes alertes',
       secondaryUrl: params.alertsUrl,
       note,
+      unsubscribeUrl: params.unsubscribeUrl,
     }),
     text: [
       greeting,
@@ -311,6 +328,100 @@ export function renderAlertDigestEmail(params: {
       '',
       `Ouvrir GRAUTOMOBILE : ${params.appUrl}`,
       `Gérer mes alertes : ${params.alertsUrl}`,
+      ...(params.unsubscribeUrl ? [`Se désinscrire de cette alerte : ${params.unsubscribeUrl}`] : []),
+      '',
+      note,
+      '',
+      `${APP_NAME} — Marketplace automobile certifiée.`,
+    ].join('\n'),
+  };
+}
+
+/** Extrait court d'un message pour un e-mail de notification. */
+function messageExcerpt(text: string, maxLength = 240): string {
+  const clean = (text || '').replace(/\s+/g, ' ').trim();
+  if (clean.length <= maxLength) return clean || '(message sans texte)';
+  return `${clean.slice(0, maxLength - 1)}…`;
+}
+
+/** E-mail envoyé immédiatement quand le client reçoit un nouveau message. */
+export function renderNewMessageEmail(params: {
+  senderName: string;
+  vehicleTitle: string;
+  messageText: string;
+  appUrl: string;
+}): RenderedEmail {
+  const greeting = 'Bonjour,';
+  const excerpt = messageExcerpt(params.messageText);
+  const intro =
+    `Vous avez reçu un nouveau message de ${params.senderName} au sujet de « ${params.vehicleTitle} » :\n\n« ${excerpt} »`;
+  const note =
+    "Vous recevez cet e-mail car vos notifications de messagerie sont réglées sur « E-mail » ou « E-mail & Application » avec la fréquence immédiate. Pour changer de canal ou de fréquence, ouvrez la messagerie puis le bouton Notifications dans la conversation.";
+
+  return {
+    subject: `${APP_NAME} — Nouveau message de ${params.senderName}`,
+    html: renderEmailLayout({
+      title: 'Nouveau message dans votre messagerie',
+      greeting,
+      intro,
+      buttonLabel: 'Ouvrir GRAUTOMOBILE',
+      buttonUrl: params.appUrl,
+      note,
+    }),
+    text: [
+      greeting,
+      '',
+      intro,
+      '',
+      `Ouvrir GRAUTOMOBILE : ${params.appUrl}`,
+      '',
+      note,
+      '',
+      `${APP_NAME} — Marketplace automobile certifiée.`,
+    ].join('\n'),
+  };
+}
+
+/** Résumé e-mail regroupant plusieurs nouveaux messages en attente. */
+export function renderMessageDigestEmail(params: {
+  frequency: 'instant' | 'daily' | 'weekly';
+  items: Array<{ senderName: string; vehicleTitle: string; messageText: string }>;
+  appUrl: string;
+}): RenderedEmail {
+  const label =
+    params.frequency === 'weekly'
+      ? 'hebdomadaire'
+      : params.frequency === 'daily'
+        ? 'quotidien'
+        : 'de vos nouveaux messages';
+  const greeting = 'Bonjour,';
+  const intro =
+    `Voici votre résumé ${label} de la messagerie ${APP_NAME} (${params.items.length} ${params.items.length > 1 ? 'nouveaux messages' : 'nouveau message'}) :` +
+    params.items
+      .map(
+        (item) =>
+          `\n\n• ${item.senderName} — ${item.vehicleTitle}\n« ${messageExcerpt(item.messageText)} »`,
+      )
+      .join('');
+  const note =
+    `Vous recevez ce résumé car vos notifications de messagerie sont réglées sur « E-mail » ou « E-mail & Application » avec la fréquence ${params.frequency === 'weekly' ? 'hebdomadaire' : params.frequency === 'daily' ? 'quotidienne' : 'immédiate'}. Pour changer de canal ou de fréquence, ouvrez la messagerie puis le bouton Notifications dans la conversation.`;
+
+  return {
+    subject: `${APP_NAME} — Résumé ${label} (${params.items.length})`,
+    html: renderEmailLayout({
+      title: `Votre résumé ${label} de la messagerie`,
+      greeting,
+      intro,
+      buttonLabel: 'Ouvrir GRAUTOMOBILE',
+      buttonUrl: params.appUrl,
+      note,
+    }),
+    text: [
+      greeting,
+      '',
+      intro,
+      '',
+      `Ouvrir GRAUTOMOBILE : ${params.appUrl}`,
       '',
       note,
       '',
@@ -326,6 +437,7 @@ export function renderSavedSearchAlertEmail(params: {
   price: number;
   vehicleUrl: string;
   alertsUrl: string;
+  unsubscribeUrl?: string;
 }): RenderedEmail {
   const greeting = 'Bonjour,';
   const intro =
@@ -345,6 +457,7 @@ export function renderSavedSearchAlertEmail(params: {
       secondaryLabel: 'Gérer mes alertes',
       secondaryUrl: params.alertsUrl,
       note,
+      unsubscribeUrl: params.unsubscribeUrl,
     }),
     text: [
       greeting,
@@ -353,6 +466,7 @@ export function renderSavedSearchAlertEmail(params: {
       '',
       `Voir le véhicule : ${params.vehicleUrl}`,
       `Gérer mes alertes : ${params.alertsUrl}`,
+      ...(params.unsubscribeUrl ? [`Se désinscrire de cette alerte : ${params.unsubscribeUrl}`] : []),
       '',
       note,
       '',

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { X, Send, Smile, DollarSign, CheckCheck, ShieldCheck, ArrowLeft, Flag, Ban, Lock, CheckCircle2, AlertTriangle } from 'lucide-react';
+import { X, Send, Smile, DollarSign, CheckCheck, ShieldCheck, ArrowLeft, Flag, Ban, Lock, CheckCircle2, AlertTriangle, Bell } from 'lucide-react';
 import { ChatConversation, ChatMessage, Currency } from '../types';
 import { formatPrice } from '../utils/formatters';
 
@@ -52,6 +52,13 @@ export const LiveChatDrawer: React.FC<LiveChatDrawerProps> = ({
   const [reportBusy, setReportBusy] = useState(false);
   const [reportError, setReportError] = useState<string | null>(null);
   const [reportSuccess, setReportSuccess] = useState<string | null>(null);
+  const [notifyPanelOpen, setNotifyPanelOpen] = useState(false);
+  const [notifyMethod, setNotifyMethod] = useState<NonNullable<ChatConversation['notifyMethod']>>('both');
+  const [notifyFrequency, setNotifyFrequency] =
+    useState<NonNullable<ChatConversation['notifyFrequency']>>('instant');
+  const [notifyBusy, setNotifyBusy] = useState(false);
+  const [notifyError, setNotifyError] = useState<string | null>(null);
+  const [notifyMessage, setNotifyMessage] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const messageInputRef = useRef<HTMLInputElement>(null);
 
@@ -84,7 +91,7 @@ export const LiveChatDrawer: React.FC<LiveChatDrawerProps> = ({
     if (activeConvId) loadMessages(activeConvId);
   }, [activeConvId, activeConvLastMessageAt]);
 
-  // État de signalement et d'erreur remis à zéro quand on change de conversation.
+  // État de signalement, de notifications et d'erreur remis à zéro quand on change de conversation.
   useEffect(() => {
     setReportOpen(false);
     setReportReason(REPORT_REASONS[0]);
@@ -92,6 +99,11 @@ export const LiveChatDrawer: React.FC<LiveChatDrawerProps> = ({
     setReportError(null);
     setReportSuccess(null);
     setActionError(null);
+    setNotifyPanelOpen(false);
+    setNotifyError(null);
+    setNotifyMessage(null);
+    setNotifyMethod(activeConv?.notifyMethod || 'both');
+    setNotifyFrequency(activeConv?.notifyFrequency || 'instant');
   }, [activeConvId]);
 
   // Filet de sécurité : la conversation ouverte se rafraîchit toute seule.
@@ -157,6 +169,32 @@ export const LiveChatDrawer: React.FC<LiveChatDrawerProps> = ({
       setReportError('Signalement impossible. Vérifiez votre réseau et réessayez.');
     } finally {
       setReportBusy(false);
+    }
+  };
+
+  const handleSaveNotifications = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeConv || notifyBusy) return;
+    setNotifyBusy(true);
+    setNotifyError(null);
+    setNotifyMessage(null);
+    try {
+      const res = await fetch(`/api/chat/conversations/${activeConv.id}/notifications`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ notifyMethod, notifyFrequency }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.id) {
+        setNotifyError(data?.error || 'Enregistrement impossible. Réessayez.');
+        return;
+      }
+      onConversationUpdated(data);
+      setNotifyMessage('Préférences de notification enregistrées.');
+    } catch {
+      setNotifyError('Enregistrement impossible. Vérifiez votre réseau et réessayez.');
+    } finally {
+      setNotifyBusy(false);
     }
   };
 
@@ -320,7 +358,29 @@ export const LiveChatDrawer: React.FC<LiveChatDrawerProps> = ({
                     <button
                       type="button"
                       onClick={() => {
+                        setNotifyPanelOpen((open) => !open);
+                        setReportOpen(false);
+                        setNotifyError(null);
+                        setNotifyMessage(null);
+                      }}
+                      aria-label="Notifications de la conversation"
+                      aria-expanded={notifyPanelOpen}
+                      title="Notifications de nouveaux messages"
+                      className={`p-2 shrink-0 rounded-xl border transition flex items-center gap-1 text-xs font-bold ${
+                        notifyPanelOpen
+                          ? 'border-sky-200 bg-sky-50 text-sky-700'
+                          : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
+                      }`}
+                    >
+                      <Bell className="w-4 h-4 shrink-0" />
+                      <span className="hidden xl:inline">Notifications</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
                         setReportOpen((open) => !open);
+                        setNotifyPanelOpen(false);
                         setReportError(null);
                       }}
                       aria-label="Signaler la conversation"
@@ -376,6 +436,114 @@ export const LiveChatDrawer: React.FC<LiveChatDrawerProps> = ({
                     </button>
                   </div>
                 </div>
+
+                {/* Réglages de notification des nouveaux messages */}
+                {notifyPanelOpen && (
+                  <form
+                    onSubmit={handleSaveNotifications}
+                    className="shrink-0 bg-sky-50 border-b border-sky-100 p-3 sm:p-4 space-y-2.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="flex items-center gap-1.5 text-xs font-bold text-sky-900">
+                        <Bell className="w-4 h-4 shrink-0" />
+                        Notifications de nouveaux messages
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNotifyPanelOpen(false);
+                          setNotifyError(null);
+                          setNotifyMessage(null);
+                        }}
+                        aria-label="Fermer les notifications"
+                        className="p-1 text-sky-700 hover:text-sky-900"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                    <p className="text-[11px] text-sky-800">
+                      Choisissez comment et quand être prévenu des nouveaux messages de {activeConv.sellerName}.
+                      L'e-mail est envoyé à {activeConv.buyerEmail || 'l\'adresse de votre compte'}.
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <label className="flex flex-col gap-1 text-[10px] font-bold uppercase tracking-wider text-sky-800">
+                        Canal
+                        <select
+                          aria-label="Canal de notification"
+                          value={notifyMethod}
+                          onChange={(e) =>
+                            setNotifyMethod(e.target.value as NonNullable<ChatConversation['notifyMethod']>)
+                          }
+                          disabled={notifyBusy}
+                          className="px-3 py-2 bg-white rounded-xl text-xs font-semibold text-slate-800 normal-case tracking-normal outline-none border border-sky-100 disabled:opacity-60"
+                        >
+                          <option value="email">E-mail</option>
+                          <option value="app">Application uniquement</option>
+                          <option value="both">Les deux (E-mail & Application)</option>
+                        </select>
+                      </label>
+                      <label className="flex flex-col gap-1 text-[10px] font-bold uppercase tracking-wider text-sky-800">
+                        Fréquence
+                        <select
+                          aria-label="Fréquence des notifications"
+                          value={notifyFrequency}
+                          onChange={(e) =>
+                            setNotifyFrequency(
+                              e.target.value as NonNullable<ChatConversation['notifyFrequency']>,
+                            )
+                          }
+                          disabled={notifyBusy || notifyMethod === 'app'}
+                          className="px-3 py-2 bg-white rounded-xl text-xs font-semibold text-slate-800 normal-case tracking-normal outline-none border border-sky-100 disabled:opacity-60"
+                        >
+                          <option value="instant">Immédiat</option>
+                          <option value="daily">Quotidien (18h)</option>
+                          <option value="weekly">Hebdomadaire (lundi 9h)</option>
+                        </select>
+                      </label>
+                    </div>
+                    {notifyMethod === 'app' && (
+                      <p className="text-[11px] text-sky-800">
+                        Application uniquement : aucun e-mail ne sera envoyé pour les nouveaux messages.
+                      </p>
+                    )}
+                    {notifyError && (
+                      <p role="alert" className="flex items-start gap-2 text-xs text-red-700 bg-red-50 rounded-xl p-2.5">
+                        <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                        {notifyError}
+                      </p>
+                    )}
+                    {notifyMessage && (
+                      <p
+                        role="status"
+                        className="flex items-center gap-2 text-xs text-emerald-700 bg-emerald-50 rounded-xl p-2.5"
+                      >
+                        <CheckCircle2 className="w-4 h-4 shrink-0" />
+                        {notifyMessage}
+                      </p>
+                    )}
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNotifyPanelOpen(false);
+                          setNotifyError(null);
+                          setNotifyMessage(null);
+                        }}
+                        disabled={notifyBusy}
+                        className="px-3 py-2 rounded-xl bg-white text-slate-700 text-xs font-bold hover:bg-slate-100 disabled:opacity-60"
+                      >
+                        Fermer
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={notifyBusy}
+                        className="px-3 py-2 rounded-xl bg-sky-600 text-white text-xs font-bold hover:bg-sky-700 disabled:opacity-60"
+                      >
+                        {notifyBusy ? 'Enregistrement…' : 'Enregistrer'}
+                      </button>
+                    </div>
+                  </form>
+                )}
 
                 {/* Formulaire de signalement de la conversation */}
                 {reportOpen && (

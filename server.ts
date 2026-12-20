@@ -1,7 +1,7 @@
 import express from 'express';
 import fs from 'fs';
 import path from 'path';
-import { randomUUID } from 'crypto';
+import { createHmac, randomUUID, timingSafeEqual } from 'crypto';
 
 /**
  * Identifiant unique : deux instances ne peuvent pas produire le même, même au
@@ -32,11 +32,13 @@ import {
   renderPriceDropAlertEmail,
   renderSavedSearchAlertEmail,
   renderAlertDigestEmail,
+  renderNewMessageEmail,
+  renderMessageDigestEmail,
   type RenderedEmail
 } from './mailer.js';
 import { INITIAL_VEHICLES } from './src/data/mockVehicles.js';
 import { INITIAL_CONVERSATIONS, INITIAL_MESSAGES } from './src/data/mockConversations.js';
-import { Vehicle, ChatConversation, ChatMessage, ChatReport, PriceAlert, AlertNotification, AlertEmailEvent, UserInterestRecord, SearchPreferenceEntry, SellerProfile } from './src/types.js';
+import { Vehicle, ChatConversation, ChatMessage, ChatReport, MessageEmailEvent, PriceAlert, AlertNotification, AlertEmailEvent, UserInterestRecord, SearchPreferenceEntry, SellerProfile } from './src/types.js';
 import { generateSitemapXml } from './src/utils/sitemapGenerator.js';
 import { estimateVehiclePrice } from './src/utils/priceEstimator.js';
 
@@ -841,6 +843,69 @@ function alertsManagerUrl(): string {
   return `${PUBLIC_APP_URL}/#/alertes`;
 }
 
+/** Clé de signature des liens de désinscription (dérivée des secrets serveur). */
+function alertUnsubscribeSecret(): string {
+  return (process.env.BETTER_AUTH_SECRET || process.env.ADMIN_TOKEN || '').trim();
+}
+
+/** Jeton signé, sans état, qui autorise la désinscription d'une seule alerte. */
+function alertUnsubscribeToken(alert: PriceAlert): string | null {
+  const secret = alertUnsubscribeSecret();
+  if (!secret || !alert.ownerId) return null;
+  const payload = Buffer.from(`${alert.id}|${alert.ownerId}`, 'utf8').toString('base64url');
+  const signature = createHmac('sha256', secret).update(payload).digest('base64url');
+  return `${payload}.${signature}`;
+}
+
+function alertUnsubscribeUrl(alert: PriceAlert): string | null {
+  const token = alertUnsubscribeToken(alert);
+  if (!token) return null;
+  return `${PUBLIC_APP_URL}/api/alerts/unsubscribe?token=${encodeURIComponent(token)}`;
+}
+
+/** Retrouve l'alerte désignée par un jeton de désinscription valide. */
+function findAlertFromUnsubscribeToken(token: string): PriceAlert | null {
+  const secret = alertUnsubscribeSecret();
+  if (!secret || !token) return null;
+  const [payload, signature] = token.split('.');
+  if (!payload || !signature) return null;
+  const expected = createHmac('sha256', secret).update(payload).digest('base64url');
+  const givenBuffer = Buffer.from(signature, 'utf8');
+  const expectedBuffer = Buffer.from(expected, 'utf8');
+  if (givenBuffer.length !== expectedBuffer.length || !timingSafeEqual(givenBuffer, expectedBuffer)) {
+    return null;
+  }
+  let decoded: string;
+  try {
+    decoded = Buffer.from(payload, 'base64url').toString('utf8');
+  } catch {
+    return null;
+  }
+  const separator = decoded.indexOf('|');
+  if (separator <= 0) return null;
+  const alertId = decoded.slice(0, separator);
+  const ownerId = decoded.slice(separator + 1);
+  return alertsStore.find(alert => alert.id === alertId && alert.ownerId === ownerId) || null;
+}
+
+/** Désactive l'alerte et abandonne ses e-mails en attente (désinscription en un clic). */
+function unsubscribeAlert(alert: PriceAlert): void {
+  let changed = false;
+  if (alert.active) {
+    alert.active = false;
+    changed = true;
+  }
+  if (alert.pendingEmailEvents) {
+    delete alert.pendingEmailEvents;
+    changed = true;
+  }
+  if (alert.emailDigestDueAt) {
+    delete alert.emailDigestDueAt;
+    changed = true;
+  }
+  if (changed) saveDatabase();
+}
+
 /** Envoie un e-mail d'alerte sans bloquer la requête ni faire tomber le serveur. */
 function sendAlertEmail(alert: PriceAlert, email: RenderedEmail): Promise<boolean> {
   if (!mailConfigured) {
@@ -854,7 +919,14 @@ function sendAlertEmail(alert: PriceAlert, email: RenderedEmail): Promise<boolea
     console.error(`[Alertes] E-mail non envoyé pour l'alerte ${alert.id} : adresse absente.`);
     return Promise.resolve(false);
   }
-  return sendMail({ to, subject: email.subject, html: email.html, text: email.text })
+  const unsubscribeUrl = alertUnsubscribeUrl(alert);
+  const headers: Record<string, string> = unsubscribeUrl
+    ? {
+        'List-Unsubscribe': `<${unsubscribeUrl}>`,
+        'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+      }
+    : {};
+  return sendMail({ to, subject: email.subject, html: email.html, text: email.text, headers })
     .then(() => {
       console.log(`[Alertes] E-mail envoyé pour l'alerte ${alert.id}.`);
       return true;
@@ -945,7 +1017,8 @@ async function flushDueAlertDigests(now: Date = new Date()) {
       frequency: frequency === 'weekly' ? 'weekly' : 'daily',
       items,
       appUrl: `${PUBLIC_APP_URL}/#/`,
-      alertsUrl: alertsManagerUrl()
+      alertsUrl: alertsManagerUrl(),
+      unsubscribeUrl: alertUnsubscribeUrl(alert) || undefined
     });
     const sent = await sendAlertEmail(alert, email);
     if (sent) {
@@ -961,6 +1034,141 @@ async function flushDueAlertDigests(now: Date = new Date()) {
   if (changed) saveDatabase();
 }
 
+// ==================== NOTIFICATIONS E-MAIL DE LA MESSAGERIE ====================
+/** Canaux choisis pour une conversation : « email », « app » ou « both » (défaut). */
+function getConversationChannels(conv: ChatConversation): { inApp: boolean; email: boolean } {
+  const method =
+    conv.notifyMethod === 'email' || conv.notifyMethod === 'app' ? conv.notifyMethod : 'both';
+  return { inApp: method !== 'email', email: method !== 'app' };
+}
+
+/** Envoie un e-mail de messagerie sans bloquer la requête ni faire tomber le serveur. */
+function sendConversationEmail(conv: ChatConversation, email: RenderedEmail): Promise<boolean> {
+  if (!mailConfigured) {
+    console.error(
+      `[Messagerie] E-mail non envoyé pour la conversation ${conv.id} : ${mailConfigurationIssue()}`
+    );
+    return Promise.resolve(false);
+  }
+  const to = (conv.buyerEmail || '').trim();
+  if (!to) {
+    console.error(`[Messagerie] E-mail non envoyé pour la conversation ${conv.id} : adresse absente.`);
+    return Promise.resolve(false);
+  }
+  return sendMail({ to, subject: email.subject, html: email.html, text: email.text })
+    .then(() => {
+      console.log(`[Messagerie] E-mail envoyé pour la conversation ${conv.id}.`);
+      return true;
+    })
+    .catch((error) => {
+      console.error(
+        `[Messagerie] E-mail non envoyé pour la conversation ${conv.id} :`,
+        error instanceof Error ? error.message : error
+      );
+      return false;
+    });
+}
+
+function messageTextExcerpt(text: string, maxLength = 240): string {
+  const clean = (text || '').replace(/\s+/g, ' ').trim();
+  if (clean.length <= maxLength) return clean;
+  return `${clean.slice(0, maxLength - 1)}…`;
+}
+
+/** Prévient l'acheteur d'un nouveau message selon le canal et la fréquence choisis. */
+function notifyBuyerOfNewMessage(conv: ChatConversation, message: ChatMessage) {
+  const channels = getConversationChannels(conv);
+  if (!channels.email) return;
+  const appUrl = `${PUBLIC_APP_URL}/#/`;
+  const frequency =
+    conv.notifyFrequency === 'weekly'
+      ? 'weekly'
+      : conv.notifyFrequency === 'daily'
+        ? 'daily'
+        : 'instant';
+
+  if (frequency === 'instant') {
+    void sendConversationEmail(
+      conv,
+      renderNewMessageEmail({
+        senderName: message.senderName,
+        vehicleTitle: conv.vehicleTitle,
+        messageText: message.text,
+        appUrl,
+      })
+    );
+    return;
+  }
+
+  const now = new Date();
+  const pending = conv.pendingMessageEvents ?? [];
+  const event: MessageEmailEvent = {
+    messageId: message.id,
+    senderName: message.senderName,
+    text: messageTextExcerpt(message.text),
+    createdAt: message.timestamp,
+  };
+  const index = pending.findIndex((item) => item.messageId === event.messageId);
+  if (index === -1) pending.push(event);
+  else pending[index] = event;
+  conv.pendingMessageEvents = pending.slice(-50);
+  if (!conv.messageDigestDueAt) {
+    conv.messageDigestDueAt = nextDigestDueAt(frequency, now);
+  }
+}
+
+/** Envoie les résumés e-mail des nouveaux messages arrivés à échéance. */
+async function flushDueMessageDigests(now: Date = new Date()) {
+  let changed = false;
+  for (const conv of conversationsStore) {
+    const pending = conv.pendingMessageEvents;
+    if (!pending || pending.length === 0) continue;
+
+    const channels = getConversationChannels(conv);
+    // Le canal a changé depuis la mise en attente : on respecte le choix actuel.
+    if (!channels.email) {
+      delete conv.pendingMessageEvents;
+      delete conv.messageDigestDueAt;
+      changed = true;
+      continue;
+    }
+
+    const frequency =
+      conv.notifyFrequency === 'weekly'
+        ? 'weekly'
+        : conv.notifyFrequency === 'daily'
+          ? 'daily'
+          : 'instant';
+    const dueAt =
+      frequency === 'instant'
+        ? 0
+        : conv.messageDigestDueAt
+          ? Date.parse(conv.messageDigestDueAt)
+          : 0;
+    if (!Number.isFinite(dueAt) || dueAt > now.getTime()) continue;
+
+    const email = renderMessageDigestEmail({
+      frequency,
+      items: pending.map((event) => ({
+        senderName: event.senderName,
+        vehicleTitle: conv.vehicleTitle,
+        messageText: event.text,
+      })),
+      appUrl: `${PUBLIC_APP_URL}/#/`,
+    });
+    const sent = await sendConversationEmail(conv, email);
+    if (sent) {
+      delete conv.pendingMessageEvents;
+      delete conv.messageDigestDueAt;
+    } else {
+      // Échec d'envoi : on réessaie plus tard sans perdre les messages.
+      conv.messageDigestDueAt = new Date(now.getTime() + 15 * 60_000).toISOString();
+    }
+    changed = true;
+  }
+  if (changed) saveDatabase();
+}
+
 const ALERT_DIGEST_SWEEP_MS = Math.max(1000, Number(process.env.ALERT_DIGEST_SWEEP_MS) || 60_000);
 let alertDigestTimer: ReturnType<typeof setInterval> | null = null;
 let flushingDigests = false;
@@ -970,11 +1178,12 @@ function startAlertDigestSweep() {
   const run = () => {
     if (flushingDigests) return;
     flushingDigests = true;
-    void flushDueAlertDigests()
-      .catch((err) => console.error('[Alertes] Envoi des résumés impossible :', err))
-      .finally(() => {
-        flushingDigests = false;
-      });
+    void Promise.all([
+      flushDueAlertDigests().catch((err) => console.error('[Alertes] Envoi des résumés impossible :', err)),
+      flushDueMessageDigests().catch((err) => console.error('[Messagerie] Envoi des résumés impossible :', err)),
+    ]).finally(() => {
+      flushingDigests = false;
+    });
   };
   run();
   alertDigestTimer = setInterval(run, ALERT_DIGEST_SWEEP_MS);
@@ -1044,7 +1253,8 @@ function triggerPriceDropAlerts(vehicle: Vehicle, oldPrice: number, newPrice: nu
             newPrice,
             targetPrice: alert.targetPrice,
             vehicleUrl: vehiclePublicUrl(vehicle.id),
-            alertsUrl: alertsManagerUrl()
+            alertsUrl: alertsManagerUrl(),
+            unsubscribeUrl: alertUnsubscribeUrl(alert) || undefined
           })
         );
       }
@@ -1123,7 +1333,8 @@ function triggerSavedSearchAlerts(vehicle: Vehicle) {
             vehicleTitle: vehicle.title,
             price: vehicle.price,
             vehicleUrl: vehiclePublicUrl(vehicle.id),
-            alertsUrl: alertsManagerUrl()
+            alertsUrl: alertsManagerUrl(),
+            unsubscribeUrl: alertUnsubscribeUrl(alert) || undefined
           })
         );
       }
@@ -2479,6 +2690,72 @@ async function requireAlertOwner(req: express.Request, res: express.Response) {
 }
 
 // GET /api/alerts - Alertes du propriétaire courant
+function escapeUnsubscribeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+/** Page simple affichée après un clic sur le lien de désinscription. */
+function unsubscribePageHtml(ok: boolean, message: string): string {
+  const title = ok ? 'Désinscription confirmée' : 'Lien invalide';
+  const accent = ok ? '#059669' : '#dc2626';
+  return `<!DOCTYPE html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>${escapeUnsubscribeHtml(title)} — GRAUTOMOBILE</title>
+  </head>
+  <body style="margin:0;padding:24px;background:#f1f5f9;font-family:Arial,Helvetica,sans-serif;color:#0f172a;">
+    <main style="max-width:520px;margin:40px auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;padding:28px;">
+      <p style="margin:0 0 8px;font-size:12px;font-weight:bold;letter-spacing:1px;color:#64748b;">GRAUTOMOBILE</p>
+      <h1 style="margin:0 0 12px;font-size:20px;color:${accent};">${escapeUnsubscribeHtml(title)}</h1>
+      <p style="margin:0 0 20px;font-size:14px;line-height:21px;color:#334155;">${escapeUnsubscribeHtml(message)}</p>
+      <a href="${escapeUnsubscribeHtml(`${PUBLIC_APP_URL}/#/alertes`)}" style="display:inline-block;background:#0f172a;color:#ffffff;text-decoration:none;font-size:13px;font-weight:bold;padding:11px 18px;border-radius:10px;">Gérer mes alertes</a>
+    </main>
+  </body>
+</html>`;
+}
+
+// GET /api/alerts/unsubscribe?token=... - Lien de désinscription en un clic (sans session).
+app.get('/api/alerts/unsubscribe', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const token = typeof req.query.token === 'string' ? req.query.token : '';
+  const alert = findAlertFromUnsubscribeToken(token);
+  if (!alert) {
+    return res
+      .status(400)
+      .type('html')
+      .send(unsubscribePageHtml(false, "Ce lien de désinscription est invalide ou expiré."));
+  }
+  unsubscribeAlert(alert);
+  const title = alert.vehicleTitle || alert.searchTitle || 'votre alerte';
+  res
+    .type('html')
+    .send(
+      unsubscribePageHtml(
+        true,
+        `Vous ne recevrez plus d'e-mails pour l'alerte « ${title} ». Vous pouvez la réactiver à tout moment dans « Alertes Prix ».`
+      )
+    );
+});
+
+// POST /api/alerts/unsubscribe?token=... - Désinscription en un clic (RFC 8058, List-Unsubscribe-Post).
+app.post('/api/alerts/unsubscribe', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const token = typeof req.query.token === 'string' ? req.query.token : '';
+  const alert = findAlertFromUnsubscribeToken(token);
+  if (!alert) {
+    return res.status(400).json({ error: 'Lien de désinscription invalide ou expiré.' });
+  }
+  unsubscribeAlert(alert);
+  res.json({ ok: true, message: "Vous êtes désinscrit de cette alerte." });
+});
+
 app.get('/api/alerts', async (req, res) => {
   const owner = await requireAlertOwner(req, res);
   if (!owner) return;
@@ -2814,8 +3091,9 @@ function scheduleSellerReply(conversationId: string, offer?: ChatMessage['priceO
       if (!messagesStore[conv.id]) messagesStore[conv.id] = [];
       messagesStore[conv.id].push(replyMsg);
       conv.lastMessage = replyText;
-      conv.lastMessageTimestamp = new Date().toISOString();
+      conv.lastMessageTimestamp = replyMsg.timestamp;
       conv.unreadCount += 1;
+      notifyBuyerOfNewMessage(conv, replyMsg);
       saveDatabase();
     } catch (err) {
       console.error('Error in auto reply simulation:', err);
@@ -2932,6 +3210,70 @@ app.post('/api/chat/conversations/:id/read', async (req, res) => {
   } catch (err) {
     console.error('Error marking conversation as read:', err);
     res.status(500).json({ error: 'Erreur mise à jour conversation' });
+  }
+});
+
+// PATCH Réglages de notification (canal et fréquence) d'une conversation
+app.patch('/api/chat/conversations/:id/notifications', async (req, res) => {
+  try {
+    const user = await requireChatUser(req, res);
+    if (!user) return;
+    const conv = requireOwnedConversation(req, res, user);
+    if (!conv) return;
+
+    const { notifyMethod, notifyFrequency } = (req.body || {}) as {
+      notifyMethod?: unknown;
+      notifyFrequency?: unknown;
+    };
+    const validMethods = new Set(['email', 'app', 'both']);
+    const validFrequencies = new Set(['instant', 'daily', 'weekly']);
+    if (notifyMethod !== undefined && (typeof notifyMethod !== 'string' || !validMethods.has(notifyMethod))) {
+      return res.status(400).json({ error: 'Canal de notification invalide.' });
+    }
+    if (
+      notifyFrequency !== undefined &&
+      (typeof notifyFrequency !== 'string' || !validFrequencies.has(notifyFrequency))
+    ) {
+      return res.status(400).json({ error: 'Fréquence de notification invalide.' });
+    }
+    if (notifyMethod === undefined && notifyFrequency === undefined) {
+      return res.status(400).json({ error: 'Aucune modification demandée.' });
+    }
+
+    const previousFrequency = conv.notifyFrequency || 'instant';
+    if (typeof notifyMethod === 'string') {
+      conv.notifyMethod = notifyMethod as ChatConversation['notifyMethod'];
+    }
+    if (typeof notifyFrequency === 'string') {
+      conv.notifyFrequency = notifyFrequency as ChatConversation['notifyFrequency'];
+    }
+
+    const channels = getConversationChannels(conv);
+    if (!channels.email) {
+      delete conv.pendingMessageEvents;
+      delete conv.messageDigestDueAt;
+    } else if (conv.pendingMessageEvents?.length) {
+      if (conv.notifyFrequency === 'daily' || conv.notifyFrequency === 'weekly') {
+        if (previousFrequency !== conv.notifyFrequency || !conv.messageDigestDueAt) {
+          conv.messageDigestDueAt = nextDigestDueAt(conv.notifyFrequency, new Date());
+        }
+      } else {
+        delete conv.messageDigestDueAt;
+      }
+    }
+
+    saveDatabase();
+    res.json(conv);
+
+    // Passage en fréquence immédiate avec des messages en attente : on les envoie sans attendre le balayage.
+    if (channels.email && conv.pendingMessageEvents?.length && conv.notifyFrequency !== 'daily' && conv.notifyFrequency !== 'weekly') {
+      void flushDueMessageDigests().catch((err) =>
+        console.error('[Messagerie] Envoi des résumés impossible :', err),
+      );
+    }
+  } catch (err) {
+    console.error('Error updating chat notification settings:', err);
+    res.status(500).json({ error: 'Mise à jour des notifications impossible.' });
   }
 });
 
@@ -4133,6 +4475,7 @@ app.get('/api/cron/alert-digests', async (req, res) => {
   }
   try {
     await flushDueAlertDigests();
+    await flushDueMessageDigests();
     res.json({ ok: true });
   } catch (err) {
     console.error('[Alertes] Tâche planifiée impossible :', err);

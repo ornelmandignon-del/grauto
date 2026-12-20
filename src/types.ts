@@ -177,6 +177,22 @@ export interface ChatConversation {
   archived?: boolean;
   /** Date à laquelle l'acheteur a bloqué le contact (vendeur) de cette conversation. */
   blockedAt?: string;
+  /** Canal choisi pour être prévenu des nouveaux messages (défaut : les deux). */
+  notifyMethod?: 'email' | 'app' | 'both';
+  /** Fréquence des notifications de nouveaux messages (défaut : immédiat). */
+  notifyFrequency?: 'instant' | 'daily' | 'weekly';
+  /** Nouveaux messages en attente pour un résumé e-mail quotidien ou hebdomadaire. */
+  pendingMessageEvents?: MessageEmailEvent[];
+  /** Date d'envoi prévue du résumé e-mail des nouveaux messages. */
+  messageDigestDueAt?: string;
+}
+
+/** Nouveau message reçu en attente de résumé e-mail. */
+export interface MessageEmailEvent {
+  messageId: string;
+  senderName: string;
+  text: string;
+  createdAt: string;
 }
 
 /** Signalement d'une conversation par son acheteur, traité par la modération admin. */
