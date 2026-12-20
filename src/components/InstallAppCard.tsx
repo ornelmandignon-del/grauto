@@ -3,22 +3,22 @@ import { Download, Smartphone, Share, MoreVertical, Monitor } from 'lucide-react
 import type { LucideIcon } from 'lucide-react';
 import { canInstallPwa, isPwaInstalled, promptPwaInstall, subscribePwaInstall } from '../utils/pwa';
 
-type Platform = 'ios' | 'android' | 'desktop';
-type Mode = 'native' | 'guide' | 'hidden';
+export type Platform = 'ios' | 'android' | 'desktop';
+export type Mode = 'native' | 'guide' | 'hidden';
 
-function detectPlatform(): Platform {
+export function detectPlatform(): Platform {
   const ua = navigator.userAgent;
   if (/iPad|iPhone|iPod/.test(ua) || (ua.includes('Mac') && navigator.maxTouchPoints > 1)) return 'ios';
   if (/Android/i.test(ua)) return 'android';
   return 'desktop';
 }
 
-function currentMode(): Mode {
+export function currentMode(): Mode {
   if (isPwaInstalled()) return 'hidden';
   return canInstallPwa() ? 'native' : 'guide';
 }
 
-const GUIDES: Record<Platform, { title: string; icon: LucideIcon; steps: [string, string] }> = {
+export const GUIDES: Record<Platform, { title: string; icon: LucideIcon; steps: [string, string] }> = {
   ios: {
     title: 'Sur iPhone / iPad (Safari)',
     icon: Share,

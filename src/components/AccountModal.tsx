@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   X,
@@ -12,10 +12,12 @@ import {
   ShieldCheck,
   AlertCircle,
   Download,
+  Smartphone,
   Trash2,
 } from 'lucide-react';
 import { authClient, useAccountSession, requestPasswordResetEmail, resendVerificationEmail } from '../lib/authClient';
-import { canInstallPwa, isPwaStandalone, promptPwaInstall, subscribePwaInstall } from '../utils/pwa';
+import { promptPwaInstall, subscribePwaInstall } from '../utils/pwa';
+import { currentMode, detectPlatform, GUIDES, type Mode as InstallMode, type Platform } from './InstallAppCard';
 import { fetchAccountFavorites } from '../services/accountFavorites';
 import { passwordResetRedirectUrl } from '../utils/passwordResetLink';
 
@@ -77,23 +79,40 @@ export const AccountModal: React.FC<AccountModalProps> = ({
   const [verificationSending, setVerificationSending] = useState(false);
   const [resendCooldown, setResendCooldown] = useState(0);
   const [mailStatus, setMailStatus] = useState<{ configured: boolean; issue: string | null } | null>(null);
-  const [installable, setInstallable] = useState(false);
+  const [installMode, setInstallMode] = useState<InstallMode>(currentMode);
+  const [platform] = useState<Platform>(detectPlatform);
   const [installingApp, setInstallingApp] = useState(false);
+  const [showInstallGuide, setShowInstallGuide] = useState(false);
+  const installBusyRef = useRef(false);
+  const lastInstallGuideToggleRef = useRef(0);
 
-  // Le navigateur signale quand l'application peut être installée (Android / Chrome).
+  // Mêmes règles que la carte « Installer l'application » : masquée si installée,
+  // boîte native si disponible, guide sinon.
   useEffect(() => {
-    const refresh = () => setInstallable(canInstallPwa() && !isPwaStandalone());
+    const refresh = () => setInstallMode(currentMode());
     refresh();
     return subscribePwaInstall(refresh);
   }, []);
 
   const handleInstallApp = async () => {
+    // Bloque un second clic tant que la boîte native est ouverte.
+    if (installBusyRef.current) return;
+    if (installMode === 'guide') {
+      // Ignore le second clic d'un double-clic rapide : le guide reste ouvert.
+      const now = Date.now();
+      if (now - lastInstallGuideToggleRef.current < 400) return;
+      lastInstallGuideToggleRef.current = now;
+      setShowInstallGuide((v) => !v);
+      return;
+    }
+    installBusyRef.current = true;
     setInstallingApp(true);
     try {
       await promptPwaInstall();
     } finally {
+      installBusyRef.current = false;
       setInstallingApp(false);
-      setInstallable(canInstallPwa() && !isPwaStandalone());
+      setInstallMode(currentMode());
     }
   };
 
@@ -358,28 +377,47 @@ export const AccountModal: React.FC<AccountModalProps> = ({
             </div>
 
             <div className="flex-1 overflow-y-auto p-5">
-              {installable && !isPwaStandalone() && (
-                <div
-                  id="account-install-pwa"
-                  className="relative mb-4 overflow-hidden rounded-2xl bg-gradient-to-br from-slate-900 via-blue-900 to-blue-600 p-4 text-white shadow-lg"
-                >
-                  <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.12em] text-white/70">
-                    <Download className="w-3.5 h-3.5" />
-                    Application mobile
+              {installMode !== 'hidden' && (
+                <div id="account-install-pwa" className="relative mb-4 overflow-hidden rounded-2xl bg-slate-900 p-4 text-white shadow-md">
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+                    <div className="flex items-start gap-3 flex-1 min-w-0">
+                      <div className="shrink-0 w-10 h-10 rounded-2xl bg-white/15 flex items-center justify-center">
+                        <Smartphone className="w-5 h-5" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.12em] text-white/70">
+                          <Download className="w-3.5 h-3.5" />
+                          Application mobile
+                        </div>
+                        <h4 className="mt-1 text-base font-bold tracking-tight">Installer l'application</h4>
+                        <p className="mt-1 text-xs leading-relaxed text-white/80">
+                          Téléchargez GRAUTOMOBILE sur votre téléphone ou votre ordinateur.
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleInstallApp}
+                      disabled={installingApp}
+                      className="shrink-0 inline-flex items-center justify-center gap-2 rounded-2xl bg-white px-3.5 py-2.5 text-xs font-bold text-slate-900 shadow-md transition hover:bg-slate-100 active:scale-95 disabled:opacity-60"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      {installingApp ? 'Ouverture…' : 'Télécharger l’application'}
+                    </button>
                   </div>
-                  <h4 className="mt-1.5 text-base font-semibold tracking-tight">Installer GRAUTOMOBILE</h4>
-                  <p className="mt-1 text-[11.5px] leading-relaxed text-white/80">
-                    Ajoutez le site à votre écran d'accueil. Il s'ouvre en plein écran, comme une application.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={handleInstallApp}
-                    disabled={installingApp}
-                    className="mt-3 inline-flex items-center gap-1.5 rounded-xl bg-white px-3.5 py-2 text-xs font-bold text-slate-900 transition active:scale-95 disabled:opacity-60"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    {installingApp ? 'Ouverture…' : "Installer sur Android"}
-                  </button>
+                  {showInstallGuide && installMode === 'guide' && (() => {
+                    const guide = GUIDES[platform];
+                    const GuideIcon = guide.icon;
+                    return (
+                      <div className="mt-4 rounded-2xl bg-white/10 p-4 text-xs leading-relaxed text-white/90 space-y-2">
+                        <p className="font-bold text-white">{guide.title}</p>
+                        <p className="flex items-center gap-2">
+                          <GuideIcon className="w-4 h-4 shrink-0" /> {guide.steps[0]}
+                        </p>
+                        <p>{guide.steps[1]}</p>
+                      </div>
+                    );
+                  })()}
                 </div>
               )}
               {isPending ? (
