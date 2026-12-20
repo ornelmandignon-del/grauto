@@ -12,6 +12,7 @@ import {
   ShieldCheck,
   AlertCircle,
   Download,
+  Trash2,
 } from 'lucide-react';
 import { authClient, useAccountSession, requestPasswordResetEmail, resendVerificationEmail } from '../lib/authClient';
 import { canInstallPwa, isPwaStandalone, promptPwaInstall, subscribePwaInstall } from '../utils/pwa';
@@ -61,6 +62,12 @@ export const AccountModal: React.FC<AccountModalProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [signedInNotice, setSignedInNotice] = useState<string | null>(null);
+  const [accountMessage, setAccountMessage] = useState<string | null>(null);
+  const [accountError, setAccountError] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deletePassword, setDeletePassword] = useState('');
+  const [deletingAccount, setDeletingAccount] = useState(false);
   const [resetRequestMessage, setResetRequestMessage] = useState<string | null>(null);
   const [verificationMessage, setVerificationMessage] = useState<string | null>(null);
   const [unverifiedEmail, setUnverifiedEmail] = useState<string | null>(null);
@@ -93,6 +100,10 @@ export const AccountModal: React.FC<AccountModalProps> = ({
       setResetRequestMessage(null);
       setVerificationMessage(null);
       setUnverifiedEmail(null);
+      setAccountMessage(null);
+      setAccountError(null);
+      setDeleteOpen(false);
+      setDeletePassword('');
       setMode('signin');
     }
   }, [isOpen]);
@@ -163,12 +174,15 @@ export const AccountModal: React.FC<AccountModalProps> = ({
 
       if (result?.error) {
         const message = result.error.message || '';
-        if (/not verified/i.test(message)) {
+        const code = String((result.error as { code?: unknown }).code || '');
+        if (code === 'EMAIL_NOT_VERIFIED' || /not verified|email.*verif/i.test(message)) {
           setUnverifiedEmail(email.trim());
+          setVerificationMessage(null);
           setError(
             'Confirmez votre adresse e-mail avant de vous connecter. Vous pouvez recevoir un nouveau lien ci-dessous.',
           );
         } else {
+          setUnverifiedEmail(null);
           setError(translateAuthError(message));
         }
         return;
@@ -205,11 +219,75 @@ export const AccountModal: React.FC<AccountModalProps> = ({
         setError(response.error.message || 'Envoi impossible. Réessayez plus tard.');
         return;
       }
-      setVerificationMessage(`Nouvel e-mail de confirmation envoyé à ${target}.`);
+      setError(null);
+      setVerificationMessage(`Nouvel e-mail de confirmation envoyé à ${target}. Vérifiez votre boîte de réception.`);
     } catch {
       setError('Envoi impossible. Vérifiez votre réseau et réessayez.');
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleExportAccountData = async () => {
+    setExporting(true);
+    setAccountError(null);
+    setAccountMessage(null);
+    try {
+      const response = await fetch('/api/account/export', { credentials: 'include' });
+      if (!response.ok) {
+        const data = await response.json().catch(() => null);
+        setAccountError(data?.error || "Export des données impossible.");
+        return;
+      }
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'grautomobile-donnees-compte.json';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      setAccountMessage('Export des données du compte téléchargé.');
+    } catch {
+      setAccountError('Export impossible. Vérifiez votre réseau et réessayez.');
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const handleDeleteAccount = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setAccountError(null);
+    setAccountMessage(null);
+    if (!deletePassword) {
+      setAccountError('Saisissez votre mot de passe pour confirmer la suppression.');
+      return;
+    }
+    setDeletingAccount(true);
+    try {
+      const response = await fetch('/api/account', {
+        method: 'DELETE',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: deletePassword }),
+      });
+      const data = await response.json().catch(() => null);
+      if (!response.ok) {
+        setAccountError(data?.error || 'Suppression du compte impossible.');
+        return;
+      }
+      try {
+        await authClient.signOut({});
+      } catch {
+        // La session est déjà supprimée côté serveur.
+      }
+      onClose();
+      window.location.reload();
+    } catch {
+      setAccountError('Suppression impossible. Vérifiez votre réseau et réessayez.');
+    } finally {
+      setDeletingAccount(false);
     }
   };
 
@@ -344,8 +422,92 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                   </button>
 
                   <button
+                    type="button"
+                    onClick={handleExportAccountData}
+                    disabled={exporting || deletingAccount}
+                    className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-100 text-slate-800 text-sm font-bold hover:bg-slate-200 disabled:opacity-60"
+                  >
+                    <Download className="w-4 h-4" />
+                    {exporting ? 'Préparation de l\'export…' : 'Exporter mes données'}
+                  </button>
+
+                  {accountMessage && (
+                    <p className="flex items-start gap-2 text-xs text-emerald-700 bg-emerald-50 rounded-xl p-3">
+                      <Check className="w-4 h-4 shrink-0 mt-0.5" />
+                      {accountMessage}
+                    </p>
+                  )}
+
+                  {accountError && (
+                    <p className="flex items-start gap-2 text-xs text-red-700 bg-red-50 rounded-xl p-3">
+                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                      {accountError}
+                    </p>
+                  )}
+
+                  {!deleteOpen ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDeleteOpen(true);
+                        setAccountError(null);
+                        setAccountMessage(null);
+                      }}
+                      disabled={deletingAccount}
+                      className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-red-700 text-sm font-bold hover:bg-red-50 disabled:opacity-60"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                      Supprimer mon compte
+                    </button>
+                  ) : (
+                    <form onSubmit={handleDeleteAccount} className="rounded-xl bg-red-50 p-3 space-y-2">
+                      <p className="flex items-start gap-2 text-xs text-red-800">
+                        <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                        Cette action est définitive. Le compte, les favoris, les alertes, les notifications et les
+                        conversations seront supprimés. Exportez vos données avant si besoin.
+                      </p>
+                      <label className="block">
+                        <span className="text-xs font-bold text-red-900">Mot de passe actuel</span>
+                        <div className="mt-1 flex items-center gap-2 rounded-xl bg-white px-3 py-2">
+                          <Lock className="w-4 h-4 text-red-400" />
+                          <input
+                            type="password"
+                            required
+                            value={deletePassword}
+                            onChange={(e) => setDeletePassword(e.target.value)}
+                            autoComplete="current-password"
+                            placeholder="Votre mot de passe"
+                            className="w-full text-sm outline-none"
+                          />
+                        </div>
+                      </label>
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDeleteOpen(false);
+                            setDeletePassword('');
+                            setAccountError(null);
+                          }}
+                          disabled={deletingAccount}
+                          className="px-3 py-2 rounded-xl bg-white text-slate-700 text-xs font-bold hover:bg-slate-100 disabled:opacity-60"
+                        >
+                          Annuler
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={deletingAccount || !deletePassword}
+                          className="px-3 py-2 rounded-xl bg-red-600 text-white text-xs font-bold hover:bg-red-700 disabled:opacity-60"
+                        >
+                          {deletingAccount ? 'Suppression…' : 'Confirmer la suppression'}
+                        </button>
+                      </div>
+                    </form>
+                  )}
+
+                  <button
                     onClick={handleSignOut}
-                    disabled={busy}
+                    disabled={busy || deletingAccount}
                     className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-slate-700 text-sm font-bold hover:bg-slate-50 disabled:opacity-60"
                   >
                     <LogOut className="w-4 h-4" />
@@ -402,9 +564,14 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                     <div className="mt-1 flex items-center gap-2 rounded-xl px-3 py-2">
                       <Mail className="w-4 h-4 text-slate-400" />
                       <input
-                        type="email required"
+                        type="email"
+                        required
                         value={email}
-                        onChange={(e) => setEmail(e.target.value)}
+                        onChange={(e) => {
+                          setEmail(e.target.value);
+                          setUnverifiedEmail(null);
+                          setVerificationMessage(null);
+                        }}
                         autoComplete="email"
                         placeholder="vous@exemple.fr"
                         className="w-full text-sm outline-none"
@@ -418,7 +585,8 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                       <div className="mt-1 flex items-center gap-2 rounded-xl px-3 py-2">
                         <Lock className="w-4 h-4 text-slate-400" />
                         <input
-                          type="password required"
+                          type="password"
+                          required
                           minLength={8}
                           value={password}
                           onChange={(e) => setPassword(e.target.value)}
@@ -466,14 +634,15 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                     </p>
                   )}
 
-                  {unverifiedEmail && (
+                  {unverifiedEmail && mode === 'signin' && (
                     <button
                       type="button"
                       onClick={handleResendVerification}
                       disabled={busy}
-                      className="w-full px-4 py-2 rounded-xl text-slate-700 text-xs font-bold hover:bg-slate-50 disabled:opacity-60"
+                      className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-amber-50 text-amber-900 text-xs font-bold hover:bg-amber-100 transition disabled:opacity-60"
                     >
-                      Renvoyer l'e-mail de confirmation
+                      <Mail className="w-4 h-4" />
+                      {busy ? 'Envoi…' : "Renvoyer l'e-mail de confirmation"}
                     </button>
                   )}
 

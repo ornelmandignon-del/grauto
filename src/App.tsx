@@ -639,6 +639,25 @@ export default function App() {
     }
   };
 
+  const handleUpdateAlert = async (
+    alertId: string,
+    updates: { frequency?: PriceAlert['frequency']; notifyMethod?: PriceAlert['notifyMethod'] },
+  ) => {
+    try {
+      const res = await fetch(`/api/alerts/${alertId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', ...getDeviceHeaders() },
+        body: JSON.stringify(updates),
+      });
+      const updated = await res.json();
+      if (res.ok && updated && updated.id) {
+        setAlerts((prev) => prev.map((a) => (a.id === alertId ? updated : a)));
+      }
+    } catch (err) {
+      console.error('Error updating alert:', err);
+    }
+  };
+
   const handleRequestDeleteAlert = (alertId: string) => {
     const targetAlert = alerts.find((a) => a.id === alertId);
     const alertTitle = targetAlert
@@ -1241,6 +1260,7 @@ export default function App() {
         currency={currency}
         favoritesSet={favoritesSet}
         onToggleAlert={handleToggleAlert}
+        onUpdateAlert={handleUpdateAlert}
         onDeleteAlert={handleRequestDeleteAlert}
         onMarkNotificationRead={handleMarkNotificationRead}
         onMarkAllNotificationsRead={handleMarkAllNotificationsRead}

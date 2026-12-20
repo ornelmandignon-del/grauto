@@ -709,6 +709,7 @@ function loadJsonFile(): boolean {
 const APP_DATA_REFRESH_MS = 10_000;
 let refreshTimer: ReturnType<typeof setInterval> | null = null;
 let refreshing = false;
+let lastAppDataRefreshAt = Date.now();
 
 async function refreshAppData() {
   const db = pool;
@@ -723,11 +724,18 @@ async function refreshAppData() {
     const snapshot = withEmptyRecordCollections(stored);
     applyAppData(snapshot);
     savedAppData = indexAppData(snapshot);
+    lastAppDataRefreshAt = Date.now();
   } catch (err) {
     console.error('[Postgres] Relecture périodique impossible :', err);
   } finally {
     refreshing = false;
   }
+}
+
+/** Sur Vercel, le minuteur peut être gelé : relit la base avant une requête si besoin. */
+export async function refreshAppDataIfStale(maxAgeMs: number = APP_DATA_REFRESH_MS): Promise<void> {
+  if (Date.now() - lastAppDataRefreshAt < maxAgeMs) return;
+  await refreshAppData();
 }
 
 function startAppDataRefresh() {
@@ -1218,6 +1226,124 @@ app.put('/api/account/favorites', async (req, res) => {
   } catch (err) {
     console.error('Account favorites write error:', err);
     res.status(500).json({ error: 'Enregistrement des favoris impossible.' });
+  }
+});
+
+// ==================== EXPORT ET SUPPRESSION DU COMPTE ====================
+
+/** Enregistrements client rattachés à un compte : propriétaire ou e-mail acheteur. */
+function accountOwnedClientRecords(user: { id: string; email: string }): ClientStateRecord[] {
+  const ownerId = `user:${user.id}`;
+  const email = user.email.toLowerCase();
+  return Object.values(clientStateStore).filter((record) => {
+    if (record.ownerId === ownerId) return true;
+    return typeof record.buyerEmail === 'string' && record.buyerEmail.toLowerCase() === email;
+  });
+}
+
+function accountConversations(user: { id: string; email: string }) {
+  const email = user.email.toLowerCase();
+  return conversationsStore.filter(
+    (conv) => conv.buyerId === user.id || (conv.buyerEmail && conv.buyerEmail.toLowerCase() === email)
+  );
+}
+
+// GET /api/account/export - Export JSON des données du compte connecté
+app.get('/api/account/export', async (req, res) => {
+  if (!auth || !pool) return accountUnavailable(res);
+  const user = await getSessionUser(req);
+  if (!user) return res.status(401).json({ error: 'Session requise.' });
+
+  try {
+    const db = pool;
+    const ownerId = `user:${user.id}`;
+    const { rows } = await db.query<{ favorite_ids: string[] | null }>(
+      'select favorite_ids from account_favorites where user_id = $1',
+      [user.id]
+    );
+    const ownedRecords = accountOwnedClientRecords(user);
+    const byPrefix = (prefix: string) => ownedRecords.find((record) => record.id.startsWith(prefix)) || null;
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      account: {
+        id: user.id,
+        name: user.name,
+        email: user.email,
+        emailVerified: Boolean((user as { emailVerified?: boolean }).emailVerified),
+        createdAt: user.createdAt,
+      },
+      favorites: rows[0]?.favorite_ids ?? [],
+      alerts: alertsStore.filter((a) => a.ownerId === ownerId),
+      alertNotifications: alertNotificationsStore.filter((n) => n.ownerId === ownerId),
+      userInterests: userInterestsStore[user.id] ?? null,
+      clientData: {
+        preferences: byPrefix('pref:'),
+        behavior: byPrefix('behavior:'),
+        favoritePriceDrops: byPrefix('priceDrops:'),
+        active4x: byPrefix('active4x:'),
+        orders4x: ownedRecords.filter((record) => record.id.startsWith('order4x:')),
+        reservations: ownedRecords.filter((record) => record.id.startsWith('reservation:')),
+      },
+      conversations: accountConversations(user).map((conv) => ({
+        ...conv,
+        messages: messagesStore[conv.id] || [],
+      })),
+    };
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="grautomobile-donnees-compte.json"');
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(JSON.stringify(payload, null, 2));
+  } catch (err) {
+    console.error('Account export error:', err);
+    res.status(500).json({ error: "Export des données du compte impossible." });
+  }
+});
+
+// DELETE /api/account - Supprime le compte connecté et ses données (mot de passe requis)
+app.delete('/api/account', async (req, res) => {
+  if (!auth || !pool) return accountUnavailable(res);
+  const user = await getSessionUser(req);
+  if (!user) return res.status(401).json({ error: 'Session requise.' });
+  const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  if (!password) {
+    return res.status(400).json({ error: 'Mot de passe requis pour supprimer le compte.' });
+  }
+
+  try {
+    await auth.api.deleteUser({
+      headers: fromNodeHeaders(req.headers),
+      body: { password },
+    });
+  } catch (err) {
+    const status = Number((err as { statusCode?: number; status?: number })?.statusCode || (err as { status?: number })?.status) || 400;
+    console.error('[Compte] Suppression refusée :', err instanceof Error ? err.message : err);
+    return res.status(status === 429 ? 429 : 400).json({
+      error: status === 429 ? 'Trop de tentatives. Réessayez plus tard.' : 'Mot de passe incorrect. La suppression du compte a été refusée.',
+    });
+  }
+
+  try {
+    const ownerId = `user:${user.id}`;
+    alertsStore = alertsStore.filter((a) => a.ownerId !== ownerId);
+    alertNotificationsStore = alertNotificationsStore.filter((n) => n.ownerId !== ownerId);
+    delete userInterestsStore[user.id];
+    for (const record of accountOwnedClientRecords(user)) {
+      delete clientStateStore[record.id];
+    }
+    const removedConversations = accountConversations(user);
+    const removedIds = new Set(removedConversations.map((conv) => conv.id));
+    if (removedIds.size > 0) {
+      conversationsStore = conversationsStore.filter((conv) => !removedIds.has(conv.id));
+      for (const id of removedIds) delete messagesStore[id];
+    }
+    await pool.query('delete from account_favorites where user_id = $1', [user.id]).catch((err) => {
+      console.error('[Compte] Favoris du compte non supprimés :', err);
+    });
+    saveDatabase();
+    res.json({ success: true });
+  } catch (err) {
+    console.error('[Compte] Nettoyage des données du compte impossible :', err);
+    res.status(500).json({ error: 'Compte supprimé, mais certaines données n\'ont pas pu être effacées.' });
   }
 });
 
@@ -2063,7 +2189,8 @@ app.get('/api/vehicles/:id/history', (req, res) => {
 // ==================== PHOTOS DES ANNONCES ====================
 // Le fichier est enregistré en base et l'annonce garde une URL courte : la
 // liste des véhicules ne transporte pas des mégaoctets d'images.
-const MAX_MEDIA_BYTES = 6 * 1024 * 1024;
+// Vercel limite le corps d'une requête à 4,5 Mo : marge de sécurité pour les photos.
+const MAX_MEDIA_BYTES = (process.env.VERCEL === '1' ? 4 : 6) * 1024 * 1024;
 const MEDIA_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 const DATA_URL_PATTERN = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=\s]+)$/;
 
@@ -2451,6 +2578,54 @@ app.delete('/api/alerts/:id', async (req, res) => {
   alertsStore.splice(index, 1);
   saveDatabase();
   res.json({ success: true, message: 'Alerte supprimée avec succès' });
+});
+
+// PATCH /api/alerts/:id - Modifie le canal et/ou la fréquence d'une alerte possédée
+app.patch('/api/alerts/:id', async (req, res) => {
+  const owner = await requireAlertOwner(req, res);
+  if (!owner) return;
+  const { id } = req.params;
+  const alert = alertsStore.find(a => a.id === id && a.ownerId === owner.ownerId);
+  if (!alert) {
+    return res.status(404).json({ error: 'Alerte introuvable' });
+  }
+  const { frequency, notifyMethod } = (req.body || {}) as {
+    frequency?: unknown;
+    notifyMethod?: unknown;
+  };
+  const validFrequencies = new Set(['instant', 'daily', 'weekly']);
+  const validMethods = new Set(['email', 'app', 'both']);
+  if (frequency !== undefined && (typeof frequency !== 'string' || !validFrequencies.has(frequency))) {
+    return res.status(400).json({ error: 'Fréquence invalide.' });
+  }
+  if (notifyMethod !== undefined && (typeof notifyMethod !== 'string' || !validMethods.has(notifyMethod))) {
+    return res.status(400).json({ error: 'Canal de notification invalide.' });
+  }
+  if (frequency === undefined && notifyMethod === undefined) {
+    return res.status(400).json({ error: 'Aucune modification demandée.' });
+  }
+
+  const previousFrequency = alert.frequency;
+  if (typeof frequency === 'string') alert.frequency = frequency as PriceAlert['frequency'];
+  if (typeof notifyMethod === 'string') alert.notifyMethod = notifyMethod as PriceAlert['notifyMethod'];
+
+  // Résumés en attente : on respecte le nouveau canal et la nouvelle fréquence.
+  if (getAlertChannels(alert).email && alert.pendingEmailEvents?.length) {
+    if (alert.frequency === 'daily' || alert.frequency === 'weekly') {
+      if (previousFrequency !== alert.frequency || !alert.emailDigestDueAt) {
+        alert.emailDigestDueAt = nextDigestDueAt(alert.frequency, new Date());
+      }
+    } else {
+      delete alert.emailDigestDueAt;
+    }
+  }
+  if (!getAlertChannels(alert).email) {
+    delete alert.pendingEmailEvents;
+    delete alert.emailDigestDueAt;
+  }
+
+  saveDatabase();
+  res.json(alert);
 });
 
 // PATCH /api/alerts/:id/toggle - Seulement une alerte du propriétaire courant
@@ -3810,6 +3985,25 @@ Style : français, phrases courtes, ton neutre et professionnel, sans emoji, san
   }
 });
 
+// Tâche planifiée Vercel : envoie les résumés d'alertes arrivés à échéance.
+// Protégée par CRON_SECRET (en-tête Authorization: Bearer <secret>).
+app.get('/api/cron/alert-digests', async (req, res) => {
+  const secret = (process.env.CRON_SECRET || '').trim();
+  if (!secret) {
+    return res.status(503).json({ error: 'CRON_SECRET non configuré.' });
+  }
+  if ((req.get('authorization') || '') !== `Bearer ${secret}`) {
+    return res.status(401).json({ error: 'Accès refusé.' });
+  }
+  try {
+    await flushDueAlertDigests();
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('[Alertes] Tâche planifiée impossible :', err);
+    res.status(500).json({ error: 'Envoi des résumés impossible.' });
+  }
+});
+
 // Toute route /api inconnue répond un 404 JSON explicite, au lieu de retomber
 // sur le repli SPA (index.html) qui masquait les endpoints supprimés.
 app.use('/api', (_req, res) => {
@@ -3817,9 +4011,28 @@ app.use('/api', (_req, res) => {
 });
 
 // ==================== SERVE FRONTEND ====================
+const IS_VERCEL = process.env.VERCEL === '1';
+let serverReadyPromise: Promise<void> | null = null;
+
+/** Charge la base une seule fois par instance (serveur local ou fonction Vercel). */
+export function ensureServerReady(): Promise<void> {
+  if (!serverReadyPromise) {
+    serverReadyPromise = (async () => {
+      await loadDatabase();
+      // Hors Vercel, le résumé des alertes tourne par minuteur local.
+      // Sur Vercel, la tâche planifiée /api/cron/alert-digests s'en charge.
+      if (!IS_VERCEL) startAlertDigestSweep();
+    })().catch((err) => {
+      serverReadyPromise = null;
+      throw err;
+    });
+  }
+  return serverReadyPromise;
+}
+
 async function startServer() {
   // La base doit être prête avant d'accepter la première requête.
-  await loadDatabase();
+  await ensureServerReady();
 
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
@@ -3837,7 +4050,6 @@ async function startServer() {
 
   app.listen(PORT, HOST, () => {
     console.log(`GRAUTOMOBILE server running on http://${HOST}:${PORT}`);
-    startAlertDigestSweep();
     // Ligne de diagnostic : jamais la valeur du jeton.
     console.log(
       `[admin] ADMIN_TOKEN ${ADMIN_TOKEN ? 'set' : 'missing'} ; ADMIN_EMAILS ${adminEmails.size > 0 ? 'set' : 'missing'}`
@@ -3845,7 +4057,10 @@ async function startServer() {
   });
 }
 
-startServer();
+// Sur Vercel, l'application est exportée vers api/index.ts : pas d'écoute de port.
+if (!IS_VERCEL) startServer();
+
+export { app };
 
 // À l'arrêt (redéploiement), laisse finir l'écriture Postgres en cours.
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {

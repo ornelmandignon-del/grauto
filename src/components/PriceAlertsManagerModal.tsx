@@ -39,6 +39,10 @@ interface PriceAlertsManagerModalProps {
   currency: Currency;
   favoritesSet: Set<string>;
   onToggleAlert: (alertId: string) => void;
+  onUpdateAlert: (
+    alertId: string,
+    updates: { frequency?: PriceAlert['frequency']; notifyMethod?: PriceAlert['notifyMethod'] },
+  ) => Promise<void> | void;
   onDeleteAlert: (alertId: string) => void;
   onMarkNotificationRead: (notifId: string) => void;
   onMarkAllNotificationsRead: () => void;
@@ -59,6 +63,7 @@ export const PriceAlertsManagerModal: React.FC<PriceAlertsManagerModalProps> = (
   currency,
   favoritesSet,
   onToggleAlert,
+  onUpdateAlert,
   onDeleteAlert,
   onMarkNotificationRead,
   onMarkAllNotificationsRead,
@@ -73,6 +78,19 @@ export const PriceAlertsManagerModal: React.FC<PriceAlertsManagerModalProps> = (
   const [simDropAmount, setSimDropAmount] = useState<number>(5000);
   const [simulating, setSimulating] = useState(false);
   const [simSuccessMsg, setSimSuccessMsg] = useState<string | null>(null);
+  const [savingAlertId, setSavingAlertId] = useState<string | null>(null);
+
+  const handleAlertSettingChange = async (
+    alertId: string,
+    updates: { frequency?: PriceAlert['frequency']; notifyMethod?: PriceAlert['notifyMethod'] },
+  ) => {
+    setSavingAlertId(alertId);
+    try {
+      await onUpdateAlert(alertId, updates);
+    } finally {
+      setSavingAlertId(null);
+    }
+  };
 
   // LocalStorage Price Drop Logs state
   const [localDropLogs, setLocalDropLogs] = useState<PriceDropLog[]>([]);
@@ -310,14 +328,6 @@ export const PriceAlertsManagerModal: React.FC<PriceAlertsManagerModalProps> = (
                                     {alert.type === 'vehicle_price_drop' ? 'Baisse de prix' : 'Recherche automatique'}
                                   </span>
 
-                                  <span className="text-[11px] text-slate-400 font-medium">
-                                    Fréquence:{' '}
-                                    {alert.frequency === 'instant'
-                                      ? 'En direct'
-                                      : alert.frequency === 'daily'
-                                        ? 'Quotidien'
-                                        : 'Hebdomadaire'}
-                                  </span>
                                 </div>
 
                                 <h4 className="font-extrabold text-slate-900 text-sm truncate">
@@ -330,15 +340,47 @@ export const PriceAlertsManagerModal: React.FC<PriceAlertsManagerModalProps> = (
                                       Seuil cible : ≤ {formatPrice(alert.targetPrice, currency)}
                                     </span>
                                   )}
-                                  <span>
-                                    Canal :{' '}
-                                    {alert.notifyMethod === 'email'
-                                      ? 'E-mail'
-                                      : alert.notifyMethod === 'app'
-                                        ? 'Application'
-                                        : 'E-mail & Application'}
-                                  </span>
-                                  {alert.notifyMethod !== 'app' && <span>E-mail: {alert.email}</span>}
+                                  {alert.notifyMethod !== 'app' && (
+                                    <span>E-mail : {alert.email || 'adresse manquante'}</span>
+                                  )}
+                                </div>
+
+                                {/* Réglages du canal et de la fréquence */}
+                                <div className="pt-2 grid grid-cols-1 sm:grid-cols-2 gap-2 max-w-md">
+                                  <label className="flex flex-col gap-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                                    Canal
+                                    <select
+                                      value={alert.notifyMethod || 'both'}
+                                      disabled={savingAlertId === alert.id}
+                                      onChange={(e) =>
+                                        void handleAlertSettingChange(alert.id, {
+                                          notifyMethod: e.target.value as PriceAlert['notifyMethod'],
+                                        })
+                                      }
+                                      className="px-2.5 py-1.5 rounded-lg bg-slate-50 text-xs font-semibold text-slate-800 normal-case tracking-normal outline-none focus:ring-2 focus:ring-slate-900 disabled:opacity-50"
+                                    >
+                                      <option value="email">E-mail</option>
+                                      <option value="app">Application</option>
+                                      <option value="both">Les deux (E-mail & Application)</option>
+                                    </select>
+                                  </label>
+                                  <label className="flex flex-col gap-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                                    Fréquence
+                                    <select
+                                      value={alert.frequency || 'instant'}
+                                      disabled={savingAlertId === alert.id}
+                                      onChange={(e) =>
+                                        void handleAlertSettingChange(alert.id, {
+                                          frequency: e.target.value as PriceAlert['frequency'],
+                                        })
+                                      }
+                                      className="px-2.5 py-1.5 rounded-lg bg-slate-50 text-xs font-semibold text-slate-800 normal-case tracking-normal outline-none focus:ring-2 focus:ring-slate-900 disabled:opacity-50"
+                                    >
+                                      <option value="instant">Immédiat</option>
+                                      <option value="daily">Quotidien (18h)</option>
+                                      <option value="weekly">Hebdomadaire (lundi)</option>
+                                    </select>
+                                  </label>
                                 </div>
                               </div>
                             </div>

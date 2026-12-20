@@ -48,10 +48,14 @@ if (pool) {
 }
 
 /** Origines autorisées pour les requêtes d'authentification (CSRF). */
+const vercelOrigin = (process.env.VERCEL_URL || '').trim()
+  ? `https://${(process.env.VERCEL_URL || '').trim()}`
+  : '';
 const trustedOrigins = Array.from(
   new Set(
     [
       configuredBaseUrl,
+      vercelOrigin,
       `http://localhost:${port}`,
       `http://127.0.0.1:${port}`,
     ].filter(Boolean)
@@ -128,6 +132,12 @@ export const auth =
             } catch (error) {
               console.error(`[Auth] E-mail de confirmation non envoyé à ${user.email} :`, error);
             }
+          },
+        },
+        user: {
+          deleteUser: {
+            // Suppression du compte par le client depuis la fenêtre Compte (mot de passe demandé).
+            enabled: true,
           },
         },
         session: {
