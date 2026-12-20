@@ -138,6 +138,8 @@ export const VehicleGrid: React.FC<VehicleGridProps> = ({
     setFilters((prev) => ({
       ...prev,
       brand: prev.brand && prev.brand !== 'All' && prev.brand.toLowerCase() === brand.toLowerCase() ? 'All' : brand,
+      // Un modèle appartient à une marque : on l'efface quand la marque change.
+      model: undefined,
     }));
   };
 
