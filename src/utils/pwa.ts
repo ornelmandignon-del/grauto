@@ -44,6 +44,16 @@ function rememberInstalled(): void {
   }
 }
 
+/** Oublie l'installation (application désinstallée) : la carte d'installation revient. */
+export function forgetPwaInstalled(): void {
+  try {
+    localStorage.removeItem(INSTALLED_KEY);
+  } catch {
+    // Stockage indisponible (navigation privée, etc.) : on ignore.
+  }
+  notify();
+}
+
 /** L'installation est proposable tout de suite par le navigateur. */
 export function canInstallPwa(): boolean {
   return deferredPrompt !== null;

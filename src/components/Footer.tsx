@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ShieldCheck,
   Lock,
@@ -9,6 +9,7 @@ import {
   Star,
 } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
+import { forgetPwaInstalled, isPwaInstalled, isPwaStandalone, subscribePwaInstall } from '../utils/pwa';
 
 interface FooterProps {
   isAdmin?: boolean;
@@ -25,6 +26,19 @@ export const Footer: React.FC<FooterProps> = ({
   onOpenLegalNotice,
   onOpenFeedback,
 }) => {
+  const [appInstalled, setAppInstalled] = useState(() => isPwaInstalled() && !isPwaStandalone());
+
+  useEffect(() => {
+    const refresh = () => setAppInstalled(isPwaInstalled() && !isPwaStandalone());
+    refresh();
+    return subscribePwaInstall(refresh);
+  }, []);
+
+  const showInstallAgain = () => {
+    forgetPwaInstalled();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   return (
     <footer className="bg-white text-slate-700 pt-16 pb-28 md:pb-8 transition-colors duration-200">
       <div className="max-w-7xl mx-auto px-4 space-y-12">
@@ -241,6 +255,19 @@ export const Footer: React.FC<FooterProps> = ({
             >
               Mentions Légales
             </button>
+            {appInstalled && (
+              <>
+                <span>•</span>
+                <button
+                  type="button"
+                  id="footer-show-install-card-btn"
+                  onClick={showInstallAgain}
+                  className="hover:text-slate-800 underline transition"
+                >
+                  Application désinstallée ? Réafficher la carte d'installation
+                </button>
+              </>
+            )}
           </p>
           <p className="flex items-center gap-1">
             Développé avec précision &amp; passion pour l'excellence automobile.
