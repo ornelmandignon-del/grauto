@@ -73,10 +73,8 @@ export const InstallAppCard: React.FC = () => {
       return;
     }
     setInstalling(true);
-    const accepted = await promptPwaInstall();
+    await promptPwaInstall();
     setInstalling(false);
-    // Installation refusée ou échouée : on montre le guide à la place.
-    if (!accepted) setShowGuide(true);
   };
 
   return (
