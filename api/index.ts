@@ -4,7 +4,7 @@
  * Le serveur local (npm run dev / npm start) n'utilise pas ce fichier.
  */
 import type { IncomingMessage, ServerResponse } from 'http';
-import { app, ensureServerReady, refreshAppDataIfStale } from '../server';
+import { app, ensureServerReady, refreshAppDataIfStale } from '../server.js';
 
 /**
  * Vercel réécrit `/api/health` vers `/api?path=health` (voir la config générée

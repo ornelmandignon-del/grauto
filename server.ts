@@ -11,10 +11,9 @@ import { randomUUID } from 'crypto';
 function newId(prefix: string): string {
   return `${prefix}-${randomUUID()}`;
 }
-import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI } from '@google/genai';
 import { toNodeHandler, fromNodeHeaders } from 'better-auth/node';
-import { auth, pool, authConfigurationIssue, rateLimitStore } from './auth';
+import { auth, pool, authConfigurationIssue, rateLimitStore } from './auth.js';
 import type { RateLimitRule } from './rateLimit';
 import {
   ensureAppTables,
@@ -25,7 +24,7 @@ import {
   writeAppDataChanges,
   type AppDataIndex,
   type AppDataSnapshot
-} from './db/appData';
+} from './db/appData.js';
 import {
   mailConfigured,
   mailConfigurationIssue,
@@ -34,12 +33,12 @@ import {
   renderSavedSearchAlertEmail,
   renderAlertDigestEmail,
   type RenderedEmail
-} from './mailer';
-import { INITIAL_VEHICLES } from './src/data/mockVehicles';
-import { INITIAL_CONVERSATIONS, INITIAL_MESSAGES } from './src/data/mockConversations';
-import { Vehicle, ChatConversation, ChatMessage, PriceAlert, AlertNotification, AlertEmailEvent, UserInterestRecord, SearchPreferenceEntry, SellerProfile } from './src/types';
-import { generateSitemapXml } from './src/utils/sitemapGenerator';
-import { estimateVehiclePrice } from './src/utils/priceEstimator';
+} from './mailer.js';
+import { INITIAL_VEHICLES } from './src/data/mockVehicles.js';
+import { INITIAL_CONVERSATIONS, INITIAL_MESSAGES } from './src/data/mockConversations.js';
+import { Vehicle, ChatConversation, ChatMessage, PriceAlert, AlertNotification, AlertEmailEvent, UserInterestRecord, SearchPreferenceEntry, SellerProfile } from './src/types.js';
+import { generateSitemapXml } from './src/utils/sitemapGenerator.js';
+import { estimateVehiclePrice } from './src/utils/priceEstimator.js';
 
 // Une connexion Neon perdue peut rejeter une promesse interne du pool ou émettre
 // une erreur WebSocket sans gestionnaire local. On la journalise sans arrêter
@@ -4035,6 +4034,8 @@ async function startServer() {
   await ensureServerReady();
 
   if (process.env.NODE_ENV !== 'production') {
+    // Import différé : Vite sert uniquement le serveur de développement local.
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa'

@@ -19,13 +19,13 @@ import {
   mailConfigurationIssue,
   renderPasswordResetEmail,
   renderVerifyEmail,
-} from './mailer';
+} from './mailer.js';
 import {
   createMemoryRateLimitStore,
   createPostgresRateLimitStore,
   toAuthRateLimitStorage,
   type RateLimitStore,
-} from './rateLimit';
+} from './rateLimit.js';
 
 const connectionString = (process.env.DATABASE_URL || '').trim();
 const secret = (process.env.BETTER_AUTH_SECRET || '').trim();
