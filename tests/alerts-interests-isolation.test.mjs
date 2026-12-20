@@ -22,11 +22,10 @@ const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 const buildDir = path.join(projectRoot, '.test-build-isolation');
 const bundlePath = path.join(buildDir, 'server.cjs');
 
-const DEVICE_A = `device-alpha-${Date.now()}`;
-const DEVICE_B = `device-beta-${Date.now()}`;
+const DEVICE_A = 'device-alpha';
+const DEVICE_B = 'device-beta';
 
 let server;
-let alertA;
 
 function freeLoopbackPort() {
   return new Promise((resolve, reject) => {
@@ -47,7 +46,6 @@ async function startServer() {
   delete env.DATABASE_URL;
   delete env.BETTER_AUTH_SECRET;
   delete env.ADMIN_TOKEN;
-  delete env.GEMINI_API_KEY;
 
   const child = spawn(process.execPath, [bundlePath], {
     cwd: workDir,
@@ -62,11 +60,7 @@ async function startServer() {
     log += chunk;
   });
   child.on('exit', () => {
-    try {
-      fs.rmSync(workDir, { recursive: true, force: true });
-    } catch {
-      /* nettoyage best-effort */
-    }
+    fs.rmSync(workDir, { recursive: true, force: true });
   });
 
   const url = `http://127.0.0.1:${port}`;
@@ -75,7 +69,7 @@ async function startServer() {
     if (child.exitCode !== null) break;
     try {
       const response = await fetch(`${url}/api/health`, { signal: AbortSignal.timeout(1500) });
-      if (response.ok) return { url, child, log: () => log };
+      if (response.ok) return { url, child };
     } catch {
       /* pas encore prêt */
     }
@@ -138,30 +132,24 @@ test('alertes : un propriétaire ne voit ni ne modifie les alertes d’un autre'
     },
   });
   assert.equal(created.status, 201);
-  alertA = await created.json();
+  const alertA = await created.json();
   assert.ok(alertA.id);
   assert.equal(alertA.ownerId, `device:${DEVICE_A}`);
-
-  const listA = await (await api('GET', '/api/alerts', { device: DEVICE_A })).json();
-  assert.equal(listA.filter((item) => item.id === alertA.id).length, 1);
 
   const listB = await (await api('GET', '/api/alerts', { device: DEVICE_B })).json();
   assert.equal(listB.some((item) => item.id === alertA.id), false, 'B ne voit pas l’alerte de A');
 
-  const patchB = await api('PATCH', `/api/alerts/${alertA.id}`, {
-    device: DEVICE_B,
-    body: { frequency: 'weekly' },
-  });
-  assert.equal(patchB.status, 404, 'B ne peut pas modifier l’alerte de A');
+  for (const [method, routePath, options] of [
+    ['PATCH', `/api/alerts/${alertA.id}`, { body: { frequency: 'weekly' } }],
+    ['PATCH', `/api/alerts/${alertA.id}/toggle`, {}],
+    ['DELETE', `/api/alerts/${alertA.id}`, {}],
+  ]) {
+    const response = await api(method, routePath, { device: DEVICE_B, ...options });
+    assert.equal(response.status, 404, `B ne peut pas ${method} l’alerte de A`);
+  }
 
-  const toggleB = await api('PATCH', `/api/alerts/${alertA.id}/toggle`, { device: DEVICE_B });
-  assert.equal(toggleB.status, 404, 'B ne peut pas basculer l’alerte de A');
-
-  const deleteB = await api('DELETE', `/api/alerts/${alertA.id}`, { device: DEVICE_B });
-  assert.equal(deleteB.status, 404, 'B ne peut pas supprimer l’alerte de A');
-
-  const afterAttempts = await (await api('GET', '/api/alerts', { device: DEVICE_A })).json();
-  const intact = afterAttempts.find((item) => item.id === alertA.id);
+  const listA = await (await api('GET', '/api/alerts', { device: DEVICE_A })).json();
+  const intact = listA.find((item) => item.id === alertA.id);
   assert.ok(intact, 'l’alerte de A existe toujours');
   assert.equal(intact.active, true);
   assert.equal(intact.frequency, 'instant');
@@ -173,7 +161,6 @@ test('alertes : un propriétaire ne voit ni ne modifie les alertes d’un autre'
 });
 
 test('centres d’intérêt : lecture et écriture limitées à son propre identifiant', async () => {
-  // Le propriétaire appareil utilise son identifiant d'appareil comme userId.
   const writeA = await api('POST', '/api/user-interests', {
     device: DEVICE_A,
     body: {

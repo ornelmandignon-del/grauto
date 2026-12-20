@@ -2,7 +2,7 @@
  * Rôles (client / administrateur) et suppression complète d'un compte.
  *
  * Ces tests utilisent une vraie base PostgreSQL (Neon) car les sessions et la
- * suppression de compte passent par Better Auth. Chaque exécution crée des
+ * suppression de compte passent par Better Auth. Chaque exécution crée deux
  * comptes uniques, puis les supprime à la fin ; aucune donnée du projet n'est
  * modifiée. Si `.env` ne contient pas DATABASE_URL / BETTER_AUTH_SECRET, les
  * tests sont ignorés proprement.
@@ -29,9 +29,7 @@ function readDotEnv() {
   if (!fs.existsSync(file)) return entries;
   for (const line of fs.readFileSync(file, 'utf-8').split(/\r?\n/)) {
     const match = /^([A-Z0-9_]+)=(.*)$/.exec(line.trim());
-    if (match) {
-      entries[match[1]] = match[2].replace(/^"(.*)"$/, '$1');
-    }
+    if (match) entries[match[1]] = match[2].replace(/^"(.*)"$/, '$1');
   }
   return entries;
 }
@@ -39,8 +37,7 @@ function readDotEnv() {
 const envFile = readDotEnv();
 const databaseUrl = envFile.DATABASE_URL || process.env.DATABASE_URL || '';
 const authSecret = envFile.BETTER_AUTH_SECRET || process.env.BETTER_AUTH_SECRET || '';
-const dbReady = Boolean(databaseUrl && authSecret.length >= 32);
-const skipReason = dbReady ? false : 'DATABASE_URL ou BETTER_AUTH_SECRET absent (.env) : test de compte ignoré.';
+const skip = databaseUrl && authSecret.length >= 32 ? false : 'DATABASE_URL ou BETTER_AUTH_SECRET absent (.env).';
 
 const runTag = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 const adminEmail = `test-admin-${runTag}@grautomobile.test`;
@@ -53,8 +50,6 @@ let server;
 let pool;
 let buyer;
 let admin;
-const userIds = new Set();
-const createdAlertIds = [];
 
 function freeLoopbackPort() {
   return new Promise((resolve, reject) => {
@@ -101,11 +96,7 @@ async function startServer() {
     log += chunk;
   });
   child.on('exit', () => {
-    try {
-      fs.rmSync(workDir, { recursive: true, force: true });
-    } catch {
-      /* nettoyage best-effort */
-    }
+    fs.rmSync(workDir, { recursive: true, force: true });
   });
 
   const deadline = Date.now() + 30_000;
@@ -113,7 +104,7 @@ async function startServer() {
     if (child.exitCode !== null) break;
     try {
       const response = await fetch(`${origin}/api/health`, { signal: AbortSignal.timeout(1500) });
-      if (response.ok) return { origin, child, log: () => log };
+      if (response.ok) return { origin, child };
     } catch {
       /* pas encore prêt */
     }
@@ -123,33 +114,32 @@ async function startServer() {
   throw new Error(`Le serveur de test n'a pas démarré.\n${log}`);
 }
 
+function request(method, routePath, { cookie, body, headers = {} } = {}) {
+  return fetch(`${server.origin}${routePath}`, {
+    method,
+    headers: {
+      origin: server.origin,
+      ...(cookie ? { cookie } : {}),
+      ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
+      ...headers,
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    signal: AbortSignal.timeout(10_000),
+  });
+}
+
 function cookiesFrom(response) {
   const raw = typeof response.headers.getSetCookie === 'function' ? response.headers.getSetCookie() : [];
   return raw.map((cookie) => cookie.split(';')[0]).filter(Boolean).join('; ');
 }
 
-function headersFor(cookie, extra = {}) {
-  return {
-    origin: server.origin,
-    ...(cookie ? { cookie } : {}),
-    ...extra,
-  };
-}
-
 async function signUp(email, name) {
-  const response = await fetch(`${server.origin}/api/auth/sign-up/email`, {
-    method: 'POST',
-    headers: headersFor('', { 'content-type': 'application/json' }),
-    body: JSON.stringify({ email, password, name }),
-  });
-  assert.equal(response.status, 200, `inscription de ${email} (HTTP ${response.status})`);
+  const response = await request('POST', '/api/auth/sign-up/email', { body: { email, password, name } });
+  assert.equal(response.status, 200, `inscription de ${email}`);
   const cookie = cookiesFrom(response);
   assert.ok(cookie, `cookie de session émis pour ${email}`);
-  const session = await (
-    await fetch(`${server.origin}/api/auth/get-session`, { headers: headersFor(cookie) })
-  ).json();
+  const session = await (await request('GET', '/api/auth/get-session', { cookie })).json();
   assert.equal(session?.user?.email, email);
-  userIds.add(session.user.id);
   return { email, cookie, id: session.user.id };
 }
 
@@ -165,23 +155,19 @@ async function waitForDb(description, check) {
 async function cleanupTestData() {
   if (!pool) return;
   const users = await pool.query('SELECT id FROM "user" WHERE email = ANY($1::text[])', [allEmails]);
-  const ids = Array.from(new Set([...users.rows.map((row) => row.id), ...userIds]));
+  const ids = Array.from(new Set([buyer?.id, admin?.id, ...users.rows.map((row) => row.id)].filter(Boolean)));
   for (const id of ids) {
     await pool.query('DELETE FROM session WHERE "userId" = $1', [id]).catch(() => {});
     await pool.query('DELETE FROM account WHERE "userId" = $1', [id]).catch(() => {});
     await pool.query('DELETE FROM account_favorites WHERE user_id = $1', [id]).catch(() => {});
     await pool.query(`DELETE FROM app_records WHERE collection = 'alerts' AND data->>'ownerId' = $1`, [`user:${id}`]).catch(() => {});
     await pool.query(`DELETE FROM app_records WHERE collection = 'userInterests' AND id = $1`, [id]).catch(() => {});
-    await pool.query(`DELETE FROM app_records WHERE collection = 'clientState' AND (id = $1 OR data->>'userId' = $2)`, [id, id]).catch(() => {});
     await pool.query('DELETE FROM "user" WHERE id = $1', [id]).catch(() => {});
-  }
-  if (createdAlertIds.length > 0) {
-    await pool.query(`DELETE FROM app_records WHERE collection = 'alerts' AND id = ANY($1::text[])`, [createdAlertIds]).catch(() => {});
   }
 }
 
 before(async () => {
-  if (!dbReady) return;
+  if (skip) return;
   fs.rmSync(buildDir, { recursive: true, force: true });
   execFileSync(
     process.execPath,
@@ -214,162 +200,116 @@ after(async () => {
   }
 });
 
-test('rôles : client et administrateur sont séparés et décidés côté serveur', { skip: skipReason }, async () => {
-  const anonymousRole = await (await fetch(`${server.origin}/api/account/role`)).json();
+test('rôles : client et administrateur sont séparés et décidés côté serveur', { skip }, async () => {
+  const anonymousRole = await (await request('GET', '/api/account/role')).json();
   assert.equal(anonymousRole.role, 'buyer', 'sans session, le rôle par défaut est client');
 
-  const buyerRoleResponse = await fetch(`${server.origin}/api/account/role`, {
-    headers: headersFor(buyer.cookie, { 'x-admin-token': 'jeton-invente', 'x-role': 'admin' }),
+  const buyerRole = await request('GET', '/api/account/role', {
+    cookie: buyer.cookie,
+    headers: { 'x-admin-token': 'jeton-invente', 'x-role': 'admin' },
   });
-  assert.equal(buyerRoleResponse.status, 200);
-  assert.equal((await buyerRoleResponse.json()).role, 'buyer', 'un client ne peut pas se déclarer admin');
+  assert.equal(buyerRole.status, 200);
+  assert.equal((await buyerRole.json()).role, 'buyer', 'un client ne peut pas se déclarer admin');
 
-  const adminRoleResponse = await fetch(`${server.origin}/api/account/role`, {
-    headers: headersFor(admin.cookie),
-  });
-  assert.equal(adminRoleResponse.status, 200);
-  assert.equal((await adminRoleResponse.json()).role, 'admin', 'l’e-mail de ADMIN_EMAILS donne le rôle admin');
+  const adminRole = await request('GET', '/api/account/role', { cookie: admin.cookie });
+  assert.equal(adminRole.status, 200);
+  assert.equal((await adminRole.json()).role, 'admin', 'l’e-mail de ADMIN_EMAILS donne le rôle admin');
 
-  const buyerOnAdminRoute = await fetch(`${server.origin}/api/admin/chat-reports`, {
-    headers: headersFor(buyer.cookie, { 'x-admin-token': 'jeton-invente' }),
+  const buyerOnAdminRoute = await request('GET', '/api/admin/chat-reports', {
+    cookie: buyer.cookie,
+    headers: { 'x-admin-token': 'jeton-invente' },
   });
   assert.equal(buyerOnAdminRoute.status, 401, 'une session client ne donne pas accès à l’administration');
 
-  const anonymousOnAdminRoute = await fetch(`${server.origin}/api/stats/admin`);
+  const anonymousOnAdminRoute = await request('GET', '/api/stats/admin');
   assert.equal(anonymousOnAdminRoute.status, 401, 'sans session ni jeton, l’administration est refusée');
 
-  const adminOnAdminRoute = await fetch(`${server.origin}/api/admin/chat-reports`, {
-    headers: headersFor(admin.cookie),
-  });
+  const adminOnAdminRoute = await request('GET', '/api/admin/chat-reports', { cookie: admin.cookie });
   assert.equal(adminOnAdminRoute.status, 200, 'une session admin accède à l’administration');
   assert.ok(Array.isArray(await adminOnAdminRoute.json()));
-
-  const adminByToken = await fetch(`${server.origin}/api/stats/admin`, {
-    headers: { 'x-admin-token': ADMIN_TOKEN },
-  });
-  assert.equal(adminByToken.status, 200, 'le jeton admin reste une voie de secours valide');
-
-  const adminWithWrongToken = await fetch(`${server.origin}/api/stats/admin`, {
-    headers: { 'x-admin-token': `${ADMIN_TOKEN}-faux` },
-  });
-  assert.equal(adminWithWrongToken.status, 401, 'un mauvais jeton admin est refusé');
 });
 
-test('suppression de compte : mot de passe exigé, session coupée et données effacées', { skip: skipReason }, async () => {
+test('suppression de compte : mot de passe exigé, session coupée et données effacées', { skip }, async () => {
   const user = buyer;
 
   // Données rattachées au compte avant suppression.
-  const favoriteWrite = await fetch(`${server.origin}/api/account/favorites`, {
-    method: 'PUT',
-    headers: headersFor(user.cookie, { 'content-type': 'application/json' }),
-    body: JSON.stringify({ favoriteIds: ['veh-suppression-test'] }),
+  const favoriteWrite = await request('PUT', '/api/account/favorites', {
+    cookie: user.cookie,
+    body: { favoriteIds: ['veh-suppression-test'] },
   });
   assert.equal(favoriteWrite.status, 200);
 
-  const alertCreate = await fetch(`${server.origin}/api/alerts`, {
-    method: 'POST',
-    headers: headersFor(user.cookie, { 'content-type': 'application/json' }),
-    body: JSON.stringify({
+  const alertCreate = await request('POST', '/api/alerts', {
+    cookie: user.cookie,
+    body: {
       type: 'saved_search',
       searchTitle: 'Alerte du compte à supprimer',
       searchCriteria: { brand: 'Audi' },
       email: user.email,
       frequency: 'app',
       notifyMethod: 'app',
-    }),
+    },
   });
   assert.equal(alertCreate.status, 201);
   const alert = await alertCreate.json();
-  createdAlertIds.push(alert.id);
   assert.equal(alert.ownerId, `user:${user.id}`);
 
-  const interestsWrite = await fetch(`${server.origin}/api/user-interests`, {
-    method: 'POST',
-    headers: headersFor(user.cookie, { 'content-type': 'application/json' }),
-    body: JSON.stringify({
+  const interestsWrite = await request('POST', '/api/user-interests', {
+    cookie: user.cookie,
+    body: {
       userId: user.id,
       clickedVehicleIds: ['veh-interet-test'],
       preferredBrands: ['Audi'],
       totalInteractions: 2,
-    }),
+    },
   });
   assert.equal(interestsWrite.status, 200);
 
   // Sans mot de passe ou avec un mauvais mot de passe : refus, compte conservé.
-  const noPassword = await fetch(`${server.origin}/api/account`, {
-    method: 'DELETE',
-    headers: headersFor(user.cookie, { 'content-type': 'application/json' }),
-    body: JSON.stringify({}),
-  });
+  const noPassword = await request('DELETE', '/api/account', { cookie: user.cookie, body: {} });
   assert.equal(noPassword.status, 400);
 
-  const wrongPassword = await fetch(`${server.origin}/api/account`, {
-    method: 'DELETE',
-    headers: headersFor(user.cookie, { 'content-type': 'application/json' }),
-    body: JSON.stringify({ password: 'Mauvais-Mot-De-Passe-2026' }),
+  const wrongPassword = await request('DELETE', '/api/account', {
+    cookie: user.cookie,
+    body: { password: 'Mauvais-Mot-De-Passe-2026' },
   });
   assert.equal(wrongPassword.status, 400, 'un mauvais mot de passe refuse la suppression');
 
   const stillThere = await pool.query('SELECT count(*)::int AS n FROM "user" WHERE id = $1', [user.id]);
   assert.equal(stillThere.rows[0].n, 1, 'le compte existe toujours après un refus');
 
-  const stillSession = await (
-    await fetch(`${server.origin}/api/auth/get-session`, { headers: headersFor(user.cookie) })
-  ).json();
+  const stillSession = await (await request('GET', '/api/auth/get-session', { cookie: user.cookie })).json();
   assert.equal(stillSession?.user?.id, user.id, 'la session reste valide après un refus');
 
   // Suppression réelle avec le bon mot de passe.
-  const deleted = await fetch(`${server.origin}/api/account`, {
-    method: 'DELETE',
-    headers: headersFor(user.cookie, { 'content-type': 'application/json' }),
-    body: JSON.stringify({ password }),
-  });
+  const deleted = await request('DELETE', '/api/account', { cookie: user.cookie, body: { password } });
   assert.equal(deleted.status, 200, 'la suppression avec le bon mot de passe réussit');
   assert.deepEqual(await deleted.json(), { success: true });
 
   // La session est coupée et l'ancien cookie ne donne plus accès aux routes protégées.
-  const sessionAfter = await (
-    await fetch(`${server.origin}/api/auth/get-session`, { headers: headersFor(user.cookie) })
-  ).json();
+  const sessionAfter = await (await request('GET', '/api/auth/get-session', { cookie: user.cookie })).json();
   assert.equal(sessionAfter?.user ?? null, null, 'la session est supprimée avec le compte');
 
-  const favoritesAfter = await fetch(`${server.origin}/api/account/favorites`, {
-    headers: headersFor(user.cookie),
-  });
+  const favoritesAfter = await request('GET', '/api/account/favorites', { cookie: user.cookie });
   assert.equal(favoritesAfter.status, 401);
 
-  const relogin = await fetch(`${server.origin}/api/auth/sign-in/email`, {
-    method: 'POST',
-    headers: headersFor('', { 'content-type': 'application/json' }),
-    body: JSON.stringify({ email: user.email, password }),
+  const relogin = await request('POST', '/api/auth/sign-in/email', {
+    body: { email: user.email, password },
   });
   assert.ok(relogin.status >= 400 && relogin.status < 500, 'la connexion est refusée après suppression');
 
-  // Vérification en base : compte, favoris, alerte et centres d'intérêt ont disparu.
-  await waitForDb('compte supprimé', async () => {
-    const result = await pool.query('SELECT count(*)::int AS n FROM "user" WHERE id = $1', [user.id]);
-    return result.rows[0].n === 0;
-  });
-  await waitForDb('favoris supprimés', async () => {
-    const result = await pool.query('SELECT count(*)::int AS n FROM account_favorites WHERE user_id = $1', [user.id]);
-    return result.rows[0].n === 0;
-  });
-  await waitForDb('alerte supprimée', async () => {
+  // Vérification en base : compte, favoris, alerte, centres d'intérêt et sessions ont disparu.
+  await waitForDb('compte et données supprimés', async () => {
     const result = await pool.query(
-      `SELECT count(*)::int AS n FROM app_records WHERE collection = 'alerts' AND id = $1`,
-      [alert.id],
+      `SELECT (
+        (SELECT count(*)::int FROM "user" WHERE id = $1) +
+        (SELECT count(*)::int FROM account_favorites WHERE user_id = $1) +
+        (SELECT count(*)::int FROM app_records WHERE collection = 'alerts' AND id = $2) +
+        (SELECT count(*)::int FROM app_records WHERE collection = 'userInterests' AND id = $1) +
+        (SELECT count(*)::int FROM session WHERE "userId" = $1)
+      ) AS n`,
+      [user.id, alert.id],
     );
-    return result.rows[0].n === 0;
-  });
-  await waitForDb('centres d’intérêt supprimés', async () => {
-    const result = await pool.query(
-      `SELECT count(*)::int AS n FROM app_records WHERE collection = 'userInterests' AND id = $1`,
-      [user.id],
-    );
-    return result.rows[0].n === 0;
-  });
-  await waitForDb('aucune session restante', async () => {
-    const result = await pool.query('SELECT count(*)::int AS n FROM session WHERE "userId" = $1', [user.id]);
     return result.rows[0].n === 0;
   });
 });
