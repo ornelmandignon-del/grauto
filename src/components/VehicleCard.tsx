@@ -16,8 +16,8 @@ import {
   ChevronLeft,
   ChevronRight,
 } from 'lucide-react';
-import { Vehicle, Currency } from '../types';
-import { formatPrice } from '../utils/formatters';
+import { Vehicle, Currency, Language } from '../types';
+import { formatPrice, localizeCondition } from '../utils/formatters';
 
 interface VehicleCardProps {
   vehicle: Vehicle;
@@ -25,6 +25,7 @@ interface VehicleCardProps {
   isFavorite: boolean;
   isCompared: boolean;
   viewMode?: 'grid' | 'list';
+  language?: Language;
   aiMatchScore?: number;
   aiRationale?: string;
   onToggleFavorite: (id: string, e: React.MouseEvent) => void;
@@ -39,6 +40,7 @@ export const VehicleCard: React.FC<VehicleCardProps> = ({
   isFavorite,
   isCompared,
   viewMode = 'grid',
+  language = 'fr',
   aiMatchScore,
   aiRationale,
   onToggleFavorite,
@@ -132,8 +134,11 @@ export const VehicleCard: React.FC<VehicleCardProps> = ({
                 <ShieldCheck className="w-3 h-3" />
               </span>
             )}
-            <span className="bg-black/60 text-white text-[9px] font-normal px-1.5 py-0.5 rounded backdrop-blur">
-              {vehicle.condition}
+            <span
+              translate="no"
+              className="notranslate bg-black/60 text-white text-[9px] font-normal px-1.5 py-0.5 rounded backdrop-blur"
+            >
+              {localizeCondition(vehicle.condition, language)}
             </span>
           </div>
 
@@ -341,8 +346,11 @@ export const VehicleCard: React.FC<VehicleCardProps> = ({
               <ShieldCheck className="w-3 h-3" />
             </span>
           )}
-          <span className="bg-black/60 text-white text-[9px] font-normal px-1.5 py-0.5 rounded backdrop-blur">
-            {vehicle.condition}
+          <span
+            translate="no"
+            className="notranslate bg-black/60 text-white text-[9px] font-normal px-1.5 py-0.5 rounded backdrop-blur"
+          >
+            {localizeCondition(vehicle.condition, language)}
           </span>
         </div>
 

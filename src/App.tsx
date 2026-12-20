@@ -63,7 +63,7 @@ import {
   getActiveInterestsUserId,
   setActiveAccountUserId,
 } from './services/userInterestsService';
-import { applyGoogleTranslation, getSavedOrDetectedLanguage, SUPPORTED_LANGUAGES } from './utils/googleTranslate';
+import { applyGoogleTranslation, getSavedOrDetectedLanguage, saveSelectedLanguage, SUPPORTED_LANGUAGES } from './utils/googleTranslate';
 import { registerDevice, fetchClientPreferences, pushClientPreferences, getDeviceHeaders } from './services/clientState';
 import { useAccountSession } from './lib/authClient';
 import { fetchAccountFavorites, pushAccountFavorites } from './services/accountFavorites';
@@ -97,6 +97,7 @@ export default function App() {
   }, [language]);
 
   const handleLanguageChange = (lang: Language) => {
+    saveSelectedLanguage(lang);
     setLanguage(lang);
     void pushClientPreferences({ language: lang }).catch(() => {});
   };
@@ -110,6 +111,7 @@ export default function App() {
         if (cancelled || !remote?.language) return;
         const remoteLang = remote.language;
         if (SUPPORTED_LANGUAGES.some((item) => item.code === remoteLang)) {
+          saveSelectedLanguage(remoteLang as Language);
           setLanguage((prev) => (prev === remoteLang ? prev : (remoteLang as Language)));
         }
       })
@@ -1108,6 +1110,7 @@ export default function App() {
             filters={filters}
             setFilters={setFilters}
             vehicles={catalogueVehicles.length > 0 ? catalogueVehicles : vehicles}
+            language={language}
             totalResults={catalogueVehicles.length > 0 ? catalogueVehicles.length : vehicles.length}
             onSearch={() => {
               requestResultsScroll();
@@ -1125,7 +1128,10 @@ export default function App() {
             vehicles={catalogueVehicles.length > 0 ? catalogueVehicles : vehicles}
             language={language}
             totalResults={vehicles.length}
-            onSearch={fetchVehicles}
+            onSearch={() => {
+              requestResultsScroll();
+              void fetchVehicles();
+            }}
             onReset={() => setFilters({ condition: 'All', sortBy: 'recent' })}
           />
 
@@ -1139,7 +1145,7 @@ export default function App() {
           />
 
           {!showFavoritesOnly && (
-            <>
+            <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-6 grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6 items-stretch">
               <HomeFeaturedSection
                 id="home-featured-used"
                 title="Véhicules d'occasion"
@@ -1147,6 +1153,7 @@ export default function App() {
                 seeAllLabel="Tous les véhicules d'occasion"
                 vehicles={vehicles.filter((v) => v.condition === 'Occasion')}
                 currency={currency}
+                language={language}
                 favoritesSet={favoritesSet}
                 compareSet={compareSet}
                 onToggleFavorite={handleToggleFavorite}
@@ -1159,12 +1166,13 @@ export default function App() {
                 }}
               />
               <HomeFeaturedSection
-                id="home-featured-new"
-                title="Véhicules neufs"
-                subtitle="Des véhicules neufs, prêts à être livrés."
-                seeAllLabel="Tous les véhicules neufs"
-                vehicles={vehicles.filter((v) => v.condition === 'Neuf')}
+                id="home-featured-offers"
+                title="Offres"
+                subtitle="Véhicules neufs et certifiés / garantis, prêts à partir."
+                seeAllLabel="Voir tous les véhicules"
+                vehicles={vehicles.filter((v) => v.condition !== 'Occasion')}
                 currency={currency}
+                language={language}
                 favoritesSet={favoritesSet}
                 compareSet={compareSet}
                 onToggleFavorite={handleToggleFavorite}
@@ -1173,10 +1181,10 @@ export default function App() {
                 onStartChat={handleStartChatWithSeller}
                 onSeeAll={() => {
                   requestResultsScroll();
-                  setFilters((prev) => ({ ...prev, condition: 'Neuf' }));
+                  setFilters((prev) => ({ ...prev, condition: 'All' }));
                 }}
               />
-            </>
+            </div>
           )}
 
           <InstallAppCard />
@@ -1204,6 +1212,7 @@ export default function App() {
           <AIRecommendationsSection
             vehicles={vehicles}
             currency={currency}
+            language={language}
             favoritesSet={favoritesSet}
             compareSet={compareSet}
             accountUserId={accountUserId}

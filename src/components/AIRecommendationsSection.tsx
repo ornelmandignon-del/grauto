@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Compass, RefreshCw } from 'lucide-react';
-import { Vehicle, Currency, CollaborativeRecommendationResult } from '../types';
+import { Vehicle, Currency, Language, CollaborativeRecommendationResult } from '../types';
 import { fetchCollaborativeRecommendations, getActiveInterestsUserId } from '../services/userInterestsService';
 import { INTERESTS_UPDATED_EVENT } from '../utils/userBehaviorTracker';
 import { MiniVehicleCard } from './MiniVehicleCard';
@@ -8,6 +8,7 @@ import { MiniVehicleCard } from './MiniVehicleCard';
 interface AIRecommendationsSectionProps {
   vehicles: Vehicle[];
   currency: Currency;
+  language?: Language;
   favoritesSet: Set<string>;
   compareSet: Set<string>;
   accountUserId?: string;
@@ -20,6 +21,7 @@ interface AIRecommendationsSectionProps {
 export const AIRecommendationsSection: React.FC<AIRecommendationsSectionProps> = ({
   vehicles,
   currency,
+  language = 'fr',
   favoritesSet,
   compareSet,
   accountUserId,
@@ -32,7 +34,12 @@ export const AIRecommendationsSection: React.FC<AIRecommendationsSectionProps> =
   const [loading, setLoading] = useState(false);
 
   const loadRecommendations = useCallback(async () => {
-    if (vehicles.length === 0) return;
+    // Rien à recommander s'il n'y a aucun résultat ou un seul véhicule : on masque la section.
+    if (vehicles.length <= 1) {
+      setData(null);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
       const userId = accountUserId || getActiveInterestsUserId();
@@ -58,7 +65,7 @@ export const AIRecommendationsSection: React.FC<AIRecommendationsSectionProps> =
     };
   }, [loadRecommendations]);
 
-  if (!data || data.recommendations.length === 0) return null;
+  if (vehicles.length <= 1 || !data || data.recommendations.length === 0) return null;
 
   const { recommendations, insights, matchedPeerCount, totalProfilesAnalyzed } = data;
 
@@ -113,6 +120,7 @@ export const AIRecommendationsSection: React.FC<AIRecommendationsSectionProps> =
               key={item.vehicle.id}
               vehicle={item.vehicle}
               currency={currency}
+              language={language}
               isFavorite={favoritesSet.has(item.vehicle.id)}
               isCompared={compareSet.has(item.vehicle.id)}
               aiMatchScore={item.matchScore}

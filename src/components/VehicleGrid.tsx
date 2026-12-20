@@ -187,6 +187,7 @@ export const VehicleGrid: React.FC<VehicleGridProps> = ({
               isFavorite={favoritesSet.has(v.id)}
               isCompared={compareSet.has(v.id)}
               viewMode={viewMode}
+              language={language}
               onToggleFavorite={onToggleFavorite}
               onToggleCompare={onToggleCompare}
               onSelectVehicle={onSelectVehicle}

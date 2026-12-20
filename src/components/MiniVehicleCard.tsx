@@ -8,14 +8,15 @@ import {
   MessageCircle,
   ShieldCheck,
 } from 'lucide-react';
-import { Vehicle, Currency } from '../types';
-import { formatPrice } from '../utils/formatters';
+import { Vehicle, Currency, Language } from '../types';
+import { formatPrice, localizeCondition } from '../utils/formatters';
 
 interface MiniVehicleCardProps {
   vehicle: Vehicle;
   currency: Currency;
   isFavorite: boolean;
   isCompared: boolean;
+  language?: Language;
   aiMatchScore?: number;
   aiRationale?: string;
   onToggleFavorite: (id: string, e: React.MouseEvent) => void;
@@ -29,6 +30,7 @@ export const MiniVehicleCard: React.FC<MiniVehicleCardProps> = ({
   currency,
   isFavorite,
   isCompared,
+  language = 'fr',
   aiMatchScore,
   aiRationale,
   onToggleFavorite,
@@ -77,8 +79,11 @@ export const MiniVehicleCard: React.FC<MiniVehicleCardProps> = ({
               <ShieldCheck className="w-3 h-3" />
             </span>
           )}
-          <span className="bg-black/60 text-white text-[9px] font-normal px-1.5 py-0.5 rounded backdrop-blur">
-            {vehicle.condition}
+          <span
+            translate="no"
+            className="notranslate bg-black/60 text-white text-[9px] font-normal px-1.5 py-0.5 rounded backdrop-blur"
+          >
+            {localizeCondition(vehicle.condition, language)}
           </span>
         </div>
 

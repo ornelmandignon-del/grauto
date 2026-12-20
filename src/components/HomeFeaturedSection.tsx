@@ -1,6 +1,6 @@
 import React from 'react';
 import { ArrowRight } from 'lucide-react';
-import { Vehicle, Currency } from '../types';
+import { Vehicle, Currency, Language } from '../types';
 import { VehicleCard } from './VehicleCard';
 
 interface HomeFeaturedSectionProps {
@@ -10,6 +10,7 @@ interface HomeFeaturedSectionProps {
   seeAllLabel?: string;
   vehicles: Vehicle[];
   currency: Currency;
+  language?: Language;
   favoritesSet: Set<string>;
   compareSet: Set<string>;
   onToggleFavorite: (id: string, e: React.MouseEvent) => void;
@@ -26,6 +27,7 @@ export const HomeFeaturedSection: React.FC<HomeFeaturedSectionProps> = ({
   seeAllLabel = 'Afficher plus',
   vehicles,
   currency,
+  language = 'fr',
   favoritesSet,
   compareSet,
   onToggleFavorite,
@@ -37,17 +39,19 @@ export const HomeFeaturedSection: React.FC<HomeFeaturedSectionProps> = ({
   if (vehicles.length === 0) return null;
 
   return (
-    <section id={id} className="max-w-7xl mx-auto px-4 sm:px-6 pt-6 w-full">
+    <section id={id} className="w-full h-full flex flex-col rounded-[28px] bg-slate-50 p-4 sm:p-5">
       <div className="flex flex-col items-start gap-2 sm:flex-row sm:items-end sm:justify-between sm:gap-3 mb-4">
-        <div>
+        <div className="min-w-0">
           <h2 className="text-lg sm:text-xl font-semibold tracking-tight text-slate-900">{title}</h2>
-          {subtitle && <p className="text-xs sm:text-sm text-slate-500 mt-0.5">{subtitle}</p>}
+          {subtitle && (
+            <p className="text-xs sm:text-sm text-slate-500 mt-0.5 sm:min-h-[2.5rem]">{subtitle}</p>
+          )}
         </div>
         {onSeeAll && (
           <button
             type="button"
             onClick={onSeeAll}
-            className="shrink-0 inline-flex items-center gap-1 text-xs sm:text-sm font-medium text-blue-700 hover:underline"
+            className="shrink-0 inline-flex items-center gap-1 text-xs sm:text-sm font-medium text-slate-900 hover:underline sm:mb-1"
           >
             {seeAllLabel}
             <ArrowRight className="w-3.5 h-3.5" />
@@ -55,12 +59,13 @@ export const HomeFeaturedSection: React.FC<HomeFeaturedSectionProps> = ({
         )}
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 sm:gap-5">
+      <div className="grid grid-cols-1 sm:grid-cols-2 auto-rows-fr gap-3 sm:gap-4">
         {vehicles.slice(0, 4).map((vehicle) => (
           <VehicleCard
             key={vehicle.id}
             vehicle={vehicle}
             currency={currency}
+            language={language}
             isFavorite={favoritesSet.has(vehicle.id)}
             isCompared={compareSet.has(vehicle.id)}
             onToggleFavorite={onToggleFavorite}

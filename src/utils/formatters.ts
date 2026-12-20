@@ -8,6 +8,24 @@ export const CURRENCY_RATES: Record<Currency, { rate: number; symbol: string; la
   DZD: { rate: 145.2, symbol: 'DA', label: 'DZD (DA)' },
 };
 
+/**
+ * Libellés d'état traduits dans l'application (sans Google Translate).
+ * « Neuf » seul est mal traduit par Google (ex. « Nine » en anglais) : ces
+ * libellés courts sont donc localisés ici et marqués « notranslate ».
+ */
+const CONDITION_LABELS: Record<Language, Record<string, string>> = {
+  fr: { All: 'Tous les états', Occasion: 'Occasion', Neuf: 'Neuf', 'Certifié / Garantie': 'Certifié / Garantie' },
+  en: { All: 'All conditions', Occasion: 'Used', Neuf: 'New', 'Certifié / Garantie': 'Certified / Warranty' },
+  de: { All: 'Alle Zustände', Occasion: 'Gebrauchtwagen', Neuf: 'Neufahrzeug', 'Certifié / Garantie': 'Zertifiziert / Garantie' },
+  es: { All: 'Todos los estados', Occasion: 'Ocasión', Neuf: 'Nuevo', 'Certifié / Garantie': 'Certificado / Garantía' },
+  pt: { All: 'Todos os estados', Occasion: 'Usado', Neuf: 'Novo', 'Certifié / Garantie': 'Certificado / Garantia' },
+  nl: { All: 'Alle staten', Occasion: 'Occasion', Neuf: 'Nieuw', 'Certifié / Garantie': 'Gecertificeerd / Garantie' },
+};
+
+export function localizeCondition(condition: string, lang: Language = 'fr'): string {
+  return CONDITION_LABELS[lang]?.[condition] ?? condition;
+}
+
 export function formatPrice(amountInEUR: number, currency: Currency = 'EUR'): string {
   const info = CURRENCY_RATES[currency] || CURRENCY_RATES.EUR;
   const num = typeof amountInEUR === 'number' && !isNaN(amountInEUR) ? amountInEUR : 0;
