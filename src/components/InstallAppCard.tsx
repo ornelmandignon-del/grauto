@@ -81,7 +81,7 @@ export const InstallAppCard: React.FC = () => {
 
   return (
     <div
-      className="relative z-20 max-w-4xl mx-4 sm:mx-auto mb-8 overflow-hidden rounded-3xl bg-slate-900 text-white shadow-[0_12px_36px_rgba(0,0,0,0.12)] p-5 sm:p-6"
+      className="max-w-4xl mx-4 sm:mx-auto mb-8 rounded-3xl bg-slate-900 text-white shadow-xl p-5 sm:p-6"
     >
       <div className="flex flex-col sm:flex-row sm:items-center gap-4 sm:gap-6">
         <div className="flex items-start gap-3 sm:gap-4 flex-1 min-w-0">
