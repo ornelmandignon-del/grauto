@@ -22,6 +22,7 @@ import { Header } from './components/Header';
 import { MobileDock, MobileTab } from './components/MobileDock';
 import { HeroSlider } from './components/HeroSlider';
 import { QuickSearchBox } from './components/QuickSearchBox';
+import { InstallAppCard } from './components/InstallAppCard';
 import { VehicleGrid } from './components/VehicleGrid';
 import { VehicleDetailModal } from './components/VehicleDetailModal';
 import { LiveChatDrawer } from './components/LiveChatDrawer';
@@ -1084,6 +1085,8 @@ export default function App() {
             onReset={() => setFilters({ condition: 'All' })}
             totalResults={vehicles.length}
           />
+
+          <InstallAppCard />
 
           <VehicleGrid
             vehicles={showFavoritesOnly ? vehicles.filter((v) => favoritesSet.has(v.id)) : vehicles}
