@@ -141,6 +141,9 @@ export default function App() {
   const canUseChat = !!accountUserId;
   const [isAccountOpen, setIsAccountOpen] = useState(false);
   const [isFiltersDrawerOpen, setIsFiltersDrawerOpen] = useState(false);
+  // Demande de défilement vers les résultats : exécuté après le chargement des données,
+  // sinon la liste change de hauteur et la page s'arrête au mauvais endroit.
+  const pendingResultsScrollRef = useRef(false);
 
   // Rôle réel du compte : décidé par le serveur, jamais par le navigateur.
   useEffect(() => {
@@ -319,6 +322,25 @@ export default function App() {
     fetchVehicles();
     trackSearch(filters);
   }, [filters]);
+
+  const requestResultsScroll = () => {
+    pendingResultsScrollRef.current = true;
+    // Filet de sécurité : si aucun chargement ne démarre (filtre inchangé), on défile quand même.
+    window.setTimeout(() => {
+      if (!pendingResultsScrollRef.current) return;
+      pendingResultsScrollRef.current = false;
+      document.getElementById('vehicle-results')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 1200);
+  };
+
+  // Défile vers les résultats une fois le nouveau contenu affiché.
+  useEffect(() => {
+    if (loading || !pendingResultsScrollRef.current) return;
+    pendingResultsScrollRef.current = false;
+    requestAnimationFrame(() => {
+      document.getElementById('vehicle-results')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  }, [loading, vehicles]);
 
   useEffect(() => {
     fetchAlerts();
@@ -1087,7 +1109,10 @@ export default function App() {
             setFilters={setFilters}
             vehicles={catalogueVehicles.length > 0 ? catalogueVehicles : vehicles}
             totalResults={catalogueVehicles.length > 0 ? catalogueVehicles.length : vehicles.length}
-            onSearch={fetchVehicles}
+            onSearch={() => {
+              requestResultsScroll();
+              void fetchVehicles();
+            }}
             onReset={() => setFilters({ condition: 'All', sortBy: 'recent' })}
             onOpenFilters={() => setIsFiltersDrawerOpen(true)}
           />
@@ -1108,10 +1133,8 @@ export default function App() {
             vehicles={catalogueVehicles.length > 0 ? catalogueVehicles : vehicles}
             activeCategory={filters.category}
             onSelect={(category) => {
+              requestResultsScroll();
               setFilters((prev) => ({ ...prev, category: category as VehicleFilter['category'] }));
-              window.setTimeout(() => {
-                document.getElementById('vehicle-results')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-              }, 80);
             }}
           />
 
@@ -1131,10 +1154,8 @@ export default function App() {
                 onSelectVehicle={handleSelectVehicle}
                 onStartChat={handleStartChatWithSeller}
                 onSeeAll={() => {
+                  requestResultsScroll();
                   setFilters((prev) => ({ ...prev, condition: 'Occasion' }));
-                  window.setTimeout(() => {
-                    document.getElementById('vehicle-results')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                  }, 80);
                 }}
               />
               <HomeFeaturedSection
@@ -1151,10 +1172,8 @@ export default function App() {
                 onSelectVehicle={handleSelectVehicle}
                 onStartChat={handleStartChatWithSeller}
                 onSeeAll={() => {
+                  requestResultsScroll();
                   setFilters((prev) => ({ ...prev, condition: 'Neuf' }));
-                  window.setTimeout(() => {
-                    document.getElementById('vehicle-results')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                  }, 80);
                 }}
               />
             </>

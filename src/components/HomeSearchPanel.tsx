@@ -71,9 +71,6 @@ export const HomeSearchPanel: React.FC<HomeSearchPanelProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     onSearch();
-    window.setTimeout(() => {
-      document.getElementById('vehicle-results')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }, 80);
   };
 
   const handleBrandChange = (brand: string) => {
