@@ -36,7 +36,7 @@ import {
 } from './mailer.js';
 import { INITIAL_VEHICLES } from './src/data/mockVehicles.js';
 import { INITIAL_CONVERSATIONS, INITIAL_MESSAGES } from './src/data/mockConversations.js';
-import { Vehicle, ChatConversation, ChatMessage, PriceAlert, AlertNotification, AlertEmailEvent, UserInterestRecord, SearchPreferenceEntry, SellerProfile } from './src/types.js';
+import { Vehicle, ChatConversation, ChatMessage, ChatReport, PriceAlert, AlertNotification, AlertEmailEvent, UserInterestRecord, SearchPreferenceEntry, SellerProfile } from './src/types.js';
 import { generateSitemapXml } from './src/utils/sitemapGenerator.js';
 import { estimateVehiclePrice } from './src/utils/priceEstimator.js';
 
@@ -234,6 +234,7 @@ let conversationsStore: ChatConversation[] = [...INITIAL_CONVERSATIONS];
 let messagesStore: Record<string, ChatMessage[]> = JSON.parse(JSON.stringify(INITIAL_MESSAGES));
 let favoritesStore: Set<string> = new Set(['veh-001', 'veh-003']);
 let reportsStore: { id: string; vehicleId: string; reason: string; userEmail?: string; timestamp: string }[] = [];
+let chatReportsStore: ChatReport[] = [];
 
 // Price Alerts & Alert Notifications Stores
 let alertsStore: PriceAlert[] = [
@@ -560,6 +561,7 @@ function appDataSnapshot(): AppDataSnapshot {
       subscribers: newsletterSubscribersStore,
       categories: categoriesStore,
       reports: reportsStore,
+      chatReports: chatReportsStore,
       userInterests: Object.entries(userInterestsStore).map(([id, record]) => ({ ...record, id })),
       clientState: Object.values(clientStateStore)
     }
@@ -661,6 +663,7 @@ function applyAppData(snapshot: AppDataSnapshot) {
   if (records.subscribers) newsletterSubscribersStore = records.subscribers as NewsletterSubscriber[];
   if (records.categories) categoriesStore = records.categories as CategoryItem[];
   if (records.reports) reportsStore = records.reports as typeof reportsStore;
+  if (records.chatReports) chatReportsStore = records.chatReports as ChatReport[];
   if (records.userInterests) {
     userInterestsStore = Object.fromEntries(
       records.userInterests.map(record => [record.id, record as unknown as UserInterestRecord])
@@ -2785,7 +2788,7 @@ function scheduleSellerReply(conversationId: string, offer?: ChatMessage['priceO
     try {
       // La conversation est relue ici : une relecture de la base a pu la remplacer.
       const conv = conversationsStore.find(c => c.id === conversationId);
-      if (!conv) return;
+      if (!conv || conv.blockedAt) return;
 
       let replyText = `Merci pour votre message ! Je suis disponible pour répondre à vos questions sur la ${conv.vehicleTitle}.`;
 
@@ -2932,6 +2935,95 @@ app.post('/api/chat/conversations/:id/read', async (req, res) => {
   }
 });
 
+// POST Bloquer le contact d'une conversation
+app.post('/api/chat/conversations/:id/block', async (req, res) => {
+  try {
+    const user = await requireChatUser(req, res);
+    if (!user) return;
+    const conv = requireOwnedConversation(req, res, user);
+    if (!conv) return;
+    if (!conv.blockedAt) {
+      conv.blockedAt = new Date().toISOString();
+      saveDatabase();
+    }
+    res.json(conv);
+  } catch (err) {
+    console.error('Error blocking chat contact:', err);
+    res.status(500).json({ error: 'Blocage du contact impossible.' });
+  }
+});
+
+// POST Débloquer le contact d'une conversation
+app.post('/api/chat/conversations/:id/unblock', async (req, res) => {
+  try {
+    const user = await requireChatUser(req, res);
+    if (!user) return;
+    const conv = requireOwnedConversation(req, res, user);
+    if (!conv) return;
+    if (conv.blockedAt) {
+      delete conv.blockedAt;
+      saveDatabase();
+    }
+    res.json(conv);
+  } catch (err) {
+    console.error('Error unblocking chat contact:', err);
+    res.status(500).json({ error: 'Déblocage du contact impossible.' });
+  }
+});
+
+// POST Signaler une conversation
+const CHAT_REPORT_RATE_LIMIT: RateLimitRule = { windowMs: 10 * 60_000, max: 5 };
+app.post('/api/chat/conversations/:id/report', async (req, res) => {
+  try {
+    const user = await requireChatUser(req, res);
+    if (!user) return;
+    const conv = requireOwnedConversation(req, res, user);
+    if (!conv) return;
+
+    if (await chatLimitReached(res, `chat-report:${user.id}`, CHAT_REPORT_RATE_LIMIT, 'Trop de signalements envoyés.')) {
+      return;
+    }
+
+    const rawReason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+    const rawDetails = typeof req.body?.details === 'string' ? req.body.details.trim() : '';
+    if (!rawReason) {
+      return res.status(400).json({ error: 'Motif du signalement requis.' });
+    }
+    if (rawReason.length > 120 || rawDetails.length > 1000) {
+      return res.status(400).json({ error: 'Signalement trop long.' });
+    }
+
+    const existing = chatReportsStore.find(
+      report => report.conversationId === conv.id && report.buyerId === user.id && report.status === 'open',
+    );
+    if (existing) {
+      return res.status(409).json({ error: 'Un signalement est déjà en cours pour cette conversation.' });
+    }
+
+    const report: ChatReport = {
+      id: newId('chat-report'),
+      conversationId: conv.id,
+      vehicleId: conv.vehicleId,
+      vehicleTitle: conv.vehicleTitle,
+      buyerId: user.id,
+      buyerName: conv.buyerName,
+      buyerEmail: user.email,
+      sellerId: conv.sellerId,
+      sellerName: conv.sellerName,
+      reason: rawReason,
+      details: rawDetails || undefined,
+      status: 'open',
+      createdAt: new Date().toISOString(),
+    };
+    chatReportsStore.push(report);
+    saveDatabase();
+    res.status(201).json(report);
+  } catch (err) {
+    console.error('Error reporting chat conversation:', err);
+    res.status(500).json({ error: 'Signalement impossible.' });
+  }
+});
+
 // POST Send Message
 app.post('/api/chat/conversations/:id/messages', async (req, res) => {
   try {
@@ -2940,6 +3032,10 @@ app.post('/api/chat/conversations/:id/messages', async (req, res) => {
 
     const conv = requireOwnedConversation(req, res, user);
     if (!conv) return;
+
+    if (conv.blockedAt) {
+      return res.status(403).json({ error: 'Vous avez bloqué ce contact. Débloquez-le pour envoyer un message.' });
+    }
 
     if (await chatLimitReached(res, `chat-message:${user.id}`, CHAT_MESSAGE_RATE_LIMIT, 'Trop de messages envoyés.')) {
       return;
@@ -2985,6 +3081,47 @@ app.post('/api/chat/conversations/:id/messages', async (req, res) => {
     console.error('Error in POST message:', err);
     res.status(500).json({ error: 'Erreur envoi message' });
   }
+});
+
+// ==================== MODÉRATION ADMIN DE LA MESSAGERIE ====================
+app.get('/api/admin/chat-reports', requireAdmin, (_req, res) => {
+  const reports = [...chatReportsStore].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  res.json(reports);
+});
+
+app.get('/api/admin/chat-reports/:id', requireAdmin, async (req, res) => {
+  const report = chatReportsStore.find(item => item.id === req.params.id);
+  if (!report) {
+    return res.status(404).json({ error: 'Signalement introuvable.' });
+  }
+  const conversation = conversationsStore.find(c => c.id === report.conversationId) || null;
+  res.json({
+    report,
+    conversation,
+    messages: conversation ? messagesStore[conversation.id] || [] : [],
+  });
+});
+
+app.patch('/api/admin/chat-reports/:id', requireAdmin, async (req, res) => {
+  const report = chatReportsStore.find(item => item.id === req.params.id);
+  if (!report) {
+    return res.status(404).json({ error: 'Signalement introuvable.' });
+  }
+  const status = req.body?.status;
+  if (status !== 'open' && status !== 'resolved' && status !== 'dismissed') {
+    return res.status(400).json({ error: 'Statut de signalement invalide.' });
+  }
+  report.status = status;
+  if (status === 'open') {
+    delete report.reviewedAt;
+    delete report.reviewedBy;
+  } else {
+    const adminUser = await getSessionUser(req).catch(() => null);
+    report.reviewedAt = new Date().toISOString();
+    report.reviewedBy = adminUser?.email || 'admin';
+  }
+  saveDatabase();
+  res.json(report);
 });
 
 // Favorites

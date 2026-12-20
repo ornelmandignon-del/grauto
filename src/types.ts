@@ -175,6 +175,27 @@ export interface ChatConversation {
   isOnline?: boolean;
   isTyping?: boolean;
   archived?: boolean;
+  /** Date à laquelle l'acheteur a bloqué le contact (vendeur) de cette conversation. */
+  blockedAt?: string;
+}
+
+/** Signalement d'une conversation par son acheteur, traité par la modération admin. */
+export interface ChatReport {
+  id: string;
+  conversationId: string;
+  vehicleId: string;
+  vehicleTitle: string;
+  buyerId: string;
+  buyerName: string;
+  buyerEmail?: string;
+  sellerId: string;
+  sellerName: string;
+  reason: string;
+  details?: string;
+  status: 'open' | 'resolved' | 'dismissed';
+  createdAt: string;
+  reviewedAt?: string;
+  reviewedBy?: string;
 }
 
 export interface Review {

@@ -1,11 +1,20 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { X, Send, Smile, DollarSign, CheckCheck, ShieldCheck, ArrowLeft } from 'lucide-react';
+import { X, Send, Smile, DollarSign, CheckCheck, ShieldCheck, ArrowLeft, Flag, Ban, Lock, CheckCircle2, AlertTriangle } from 'lucide-react';
 import { ChatConversation, ChatMessage, Currency } from '../types';
 import { formatPrice } from '../utils/formatters';
 
 /** Émoticônes proposées dans la barre de saisie. */
 const EMOJIS = ['😀', '😊', '👍', '🙏', '🚗', '🔥', '✅', '❌', '💰', '📸', '🕒', '👋'];
+
+/** Motifs proposés pour signaler une conversation. */
+const REPORT_REASONS = [
+  'Arnaque ou tentative de fraude',
+  'Harcèlement ou menaces',
+  'Spam ou publicité',
+  'Contenu inapproprié',
+  'Autre',
+];
 
 interface LiveChatDrawerProps {
   isOpen: boolean;
@@ -15,6 +24,7 @@ interface LiveChatDrawerProps {
   setActiveConversationId: (id: string) => void;
   currency: Currency;
   onSendMessage: (conversationId: string, text: string, offerAmount?: number) => void;
+  onConversationUpdated: (conversation: ChatConversation) => void;
 }
 
 export const LiveChatDrawer: React.FC<LiveChatDrawerProps> = ({
@@ -25,6 +35,7 @@ export const LiveChatDrawer: React.FC<LiveChatDrawerProps> = ({
   setActiveConversationId,
   currency,
   onSendMessage,
+  onConversationUpdated,
 }) => {
   const [messageText, setMessageText] = useState('');
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -33,6 +44,14 @@ export const LiveChatDrawer: React.FC<LiveChatDrawerProps> = ({
   const [showChatOnMobile, setShowChatOnMobile] = useState(false);
   const [offerValue, setOfferValue] = useState<number>(0);
   const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
+  const [blockBusy, setBlockBusy] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [reportOpen, setReportOpen] = useState(false);
+  const [reportReason, setReportReason] = useState(REPORT_REASONS[0]);
+  const [reportDetails, setReportDetails] = useState('');
+  const [reportBusy, setReportBusy] = useState(false);
+  const [reportError, setReportError] = useState<string | null>(null);
+  const [reportSuccess, setReportSuccess] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const messageInputRef = useRef<HTMLInputElement>(null);
 
@@ -65,6 +84,16 @@ export const LiveChatDrawer: React.FC<LiveChatDrawerProps> = ({
     if (activeConvId) loadMessages(activeConvId);
   }, [activeConvId, activeConvLastMessageAt]);
 
+  // État de signalement et d'erreur remis à zéro quand on change de conversation.
+  useEffect(() => {
+    setReportOpen(false);
+    setReportReason(REPORT_REASONS[0]);
+    setReportDetails('');
+    setReportError(null);
+    setReportSuccess(null);
+    setActionError(null);
+  }, [activeConvId]);
+
   // Filet de sécurité : la conversation ouverte se rafraîchit toute seule.
   useEffect(() => {
     if (!isOpen || !activeConvId) return;
@@ -77,9 +106,64 @@ export const LiveChatDrawer: React.FC<LiveChatDrawerProps> = ({
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
 
+  const handleToggleBlock = async () => {
+    if (!activeConv || blockBusy) return;
+    setBlockBusy(true);
+    setActionError(null);
+    try {
+      const res = await fetch(
+        `/api/chat/conversations/${activeConv.id}/${activeConv.blockedAt ? 'unblock' : 'block'}`,
+        { method: 'POST' },
+      );
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.id) {
+        setActionError(data?.error || 'Action impossible. Réessayez.');
+        return;
+      }
+      onConversationUpdated(data);
+      if (data.blockedAt) {
+        setOfferInputOpen(false);
+        setReportOpen(false);
+      }
+    } catch {
+      setActionError('Action impossible. Vérifiez votre réseau et réessayez.');
+    } finally {
+      setBlockBusy(false);
+    }
+  };
+
+  const handleSubmitReport = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeConv || reportBusy) return;
+    setReportBusy(true);
+    setReportError(null);
+    setReportSuccess(null);
+    try {
+      const res = await fetch(`/api/chat/conversations/${activeConv.id}/report`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason: reportReason, details: reportDetails }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        setReportError(data?.error || 'Signalement impossible. Réessayez.');
+        return;
+      }
+      setReportSuccess("Signalement transmis à l'équipe de modération. Merci.");
+      setReportOpen(false);
+      setReportDetails('');
+      setReportReason(REPORT_REASONS[0]);
+    } catch {
+      setReportError('Signalement impossible. Vérifiez votre réseau et réessayez.');
+    } finally {
+      setReportBusy(false);
+    }
+  };
+
   const handleSend = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (!messageText.trim() && !offerValue) return;
+    if (activeConv?.blockedAt) return;
 
     if (activeConv) {
       onSendMessage(activeConv.id, messageText, offerValue > 0 ? offerValue : undefined);
@@ -180,7 +264,14 @@ export const LiveChatDrawer: React.FC<LiveChatDrawerProps> = ({
 
                         <p className="text-[11px] font-medium text-slate-500 truncate mt-0.5">{conv.vehicleTitle}</p>
 
-                        <p className="text-xs text-slate-600 truncate mt-1">{conv.lastMessage}</p>
+                        <p className="text-xs text-slate-600 truncate mt-1">
+                          {conv.blockedAt && (
+                            <span className="inline-block mr-1 text-[9px] font-bold text-amber-800 bg-amber-100 px-1.5 py-0.5 rounded">
+                              Bloqué
+                            </span>
+                          )}
+                          {conv.lastMessage}
+                        </p>
                       </div>
                     </button>
                   );
@@ -227,8 +318,50 @@ export const LiveChatDrawer: React.FC<LiveChatDrawerProps> = ({
 
                   <div className="flex items-center gap-2 shrink-0">
                     <button
+                      type="button"
+                      onClick={() => {
+                        setReportOpen((open) => !open);
+                        setReportError(null);
+                      }}
+                      aria-label="Signaler la conversation"
+                      aria-expanded={reportOpen}
+                      title="Signaler la conversation"
+                      className={`p-2 shrink-0 rounded-xl border transition flex items-center gap-1 text-xs font-bold ${
+                        reportOpen
+                          ? 'border-rose-200 bg-rose-50 text-rose-700'
+                          : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
+                      }`}
+                    >
+                      <Flag className="w-4 h-4 shrink-0" />
+                      <span className="hidden lg:inline">Signaler</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleToggleBlock}
+                      disabled={blockBusy}
+                      aria-label={activeConv.blockedAt ? 'Débloquer le contact' : 'Bloquer le contact'}
+                      title={activeConv.blockedAt ? 'Débloquer le contact' : 'Bloquer le contact'}
+                      className={`p-2 shrink-0 rounded-xl border transition flex items-center gap-1 text-xs font-bold disabled:opacity-60 ${
+                        activeConv.blockedAt
+                          ? 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                          : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
+                      }`}
+                    >
+                      {activeConv.blockedAt ? (
+                        <Lock className="w-4 h-4 shrink-0" />
+                      ) : (
+                        <Ban className="w-4 h-4 shrink-0" />
+                      )}
+                      <span className="hidden lg:inline">
+                        {blockBusy ? '…' : activeConv.blockedAt ? 'Débloquer' : 'Bloquer'}
+                      </span>
+                    </button>
+
+                    <button
                       onClick={() => setOfferInputOpen(!offerInputOpen)}
-                      className="flex-1 sm:flex-initial whitespace-nowrap bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs px-3 py-2 sm:py-1.5 rounded-xl shadow flex items-center justify-center gap-1 transition"
+                      disabled={Boolean(activeConv.blockedAt)}
+                      className="flex-1 sm:flex-initial whitespace-nowrap bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs px-3 py-2 sm:py-1.5 rounded-xl shadow flex items-center justify-center gap-1 transition disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       <DollarSign className="w-3.5 h-3.5 shrink-0" />
                       Proposer un prix
@@ -244,8 +377,118 @@ export const LiveChatDrawer: React.FC<LiveChatDrawerProps> = ({
                   </div>
                 </div>
 
+                {/* Formulaire de signalement de la conversation */}
+                {reportOpen && (
+                  <form
+                    onSubmit={handleSubmitReport}
+                    className="shrink-0 bg-rose-50 border-b border-rose-100 p-3 sm:p-4 space-y-2.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="flex items-center gap-1.5 text-xs font-bold text-rose-900">
+                        <Flag className="w-4 h-4 shrink-0" />
+                        Signaler cette conversation
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setReportOpen(false);
+                          setReportError(null);
+                        }}
+                        aria-label="Fermer le signalement"
+                        className="p-1 text-rose-700 hover:text-rose-900"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                    <p className="text-[11px] text-rose-800">
+                      Contact concerné : <span className="font-bold">{activeConv.sellerName}</span> — annonce{' '}
+                      <span className="font-bold">{activeConv.vehicleTitle}</span>
+                    </p>
+                    <select
+                      aria-label="Motif du signalement"
+                      value={reportReason}
+                      onChange={(e) => setReportReason(e.target.value)}
+                      className="w-full px-3 py-2 bg-white rounded-xl text-xs font-medium text-slate-800 outline-none border border-rose-100"
+                    >
+                      {REPORT_REASONS.map((reason) => (
+                        <option key={reason} value={reason}>
+                          {reason}
+                        </option>
+                      ))}
+                    </select>
+                    <textarea
+                      aria-label="Détails du signalement"
+                      rows={2}
+                      maxLength={1000}
+                      value={reportDetails}
+                      onChange={(e) => setReportDetails(e.target.value)}
+                      placeholder="Détails complémentaires (optionnel)"
+                      className="w-full p-3 bg-white rounded-xl text-xs font-medium text-slate-800 outline-none border border-rose-100 resize-none"
+                    />
+                    {reportError && (
+                      <p role="alert" className="flex items-start gap-2 text-xs text-red-700 bg-red-50 rounded-xl p-2.5">
+                        <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                        {reportError}
+                      </p>
+                    )}
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setReportOpen(false);
+                          setReportError(null);
+                        }}
+                        disabled={reportBusy}
+                        className="px-3 py-2 rounded-xl bg-white text-slate-700 text-xs font-bold hover:bg-slate-100 disabled:opacity-60"
+                      >
+                        Annuler
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={reportBusy}
+                        className="px-3 py-2 rounded-xl bg-rose-600 text-white text-xs font-bold hover:bg-rose-700 disabled:opacity-60"
+                      >
+                        {reportBusy ? 'Envoi…' : 'Envoyer le signalement'}
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {reportSuccess && (
+                  <p
+                    role="status"
+                    className="shrink-0 flex items-center gap-2 bg-emerald-50 border-b border-emerald-100 px-4 py-2 text-[11px] font-semibold text-emerald-800"
+                  >
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    {reportSuccess}
+                  </p>
+                )}
+
+                {activeConv.blockedAt && (
+                  <div className="shrink-0 flex flex-col sm:flex-row sm:items-center gap-2 justify-between bg-amber-50 border-b border-amber-100 px-4 py-2.5">
+                    <p className="flex items-start gap-2 text-xs text-amber-900">
+                      <Lock className="w-4 h-4 shrink-0 mt-0.5" />
+                      Vous avez bloqué ce contact. Vous ne pouvez plus lui envoyer de message.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={handleToggleBlock}
+                      disabled={blockBusy}
+                      className="shrink-0 px-3 py-1.5 rounded-xl bg-amber-600 text-white text-[11px] font-bold hover:bg-amber-700 disabled:opacity-60"
+                    >
+                      {blockBusy ? 'Déblocage…' : 'Débloquer le contact'}
+                    </button>
+                  </div>
+                )}
+
+                {actionError && (
+                  <p role="alert" className="shrink-0 text-xs text-red-700 bg-red-50 px-4 py-2.5">
+                    {actionError}
+                  </p>
+                )}
+
                 {/* Offer Input Box Dropdown */}
-                {offerInputOpen && (
+                {offerInputOpen && !activeConv.blockedAt && (
                   <div className="shrink-0 bg-amber-50 p-4 [@media(max-height:480px)]:p-2.5 flex flex-wrap items-center justify-between gap-3 animate-in slide-in-from-top duration-150">
                     <div className="[@media(max-height:480px)]:hidden">
                       <h4 className="text-xs font-bold text-amber-900">Faire une offre d'achat fermée</h4>
@@ -322,6 +565,14 @@ export const LiveChatDrawer: React.FC<LiveChatDrawerProps> = ({
                 </div>
 
                 {/* Input Message Footer */}
+                {activeConv.blockedAt ? (
+                  <div className="shrink-0 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:pb-4 bg-amber-50/60 border-t border-amber-100 text-center">
+                    <p className="flex items-center justify-center gap-2 text-xs font-semibold text-amber-900">
+                      <Lock className="w-4 h-4 shrink-0" />
+                      Contact bloqué — débloquez-le pour reprendre la conversation.
+                    </p>
+                  </div>
+                ) : (
                 <form onSubmit={handleSend} className="shrink-0 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:pb-3 [@media(max-height:480px)]:py-2 bg-white flex items-center gap-2 border-t border-slate-100">
                   <div className="relative shrink-0">
                     <button
@@ -367,6 +618,7 @@ export const LiveChatDrawer: React.FC<LiveChatDrawerProps> = ({
                     <Send className="w-4 h-4 stroke-[2.5]" />
                   </button>
                 </form>
+                )}
               </div>
             ) : (
               <div className="hidden md:flex flex-1 items-center justify-center text-slate-400 text-xs">

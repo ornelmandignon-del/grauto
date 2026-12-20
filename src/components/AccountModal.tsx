@@ -19,6 +19,9 @@ import { canInstallPwa, isPwaStandalone, promptPwaInstall, subscribePwaInstall }
 import { fetchAccountFavorites } from '../services/accountFavorites';
 import { passwordResetRedirectUrl } from '../utils/passwordResetLink';
 
+/** Délai minimal entre deux demandes de renvoi de l'e-mail de confirmation. */
+const RESEND_COOLDOWN_SECONDS = 60;
+
 interface AccountModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -71,6 +74,8 @@ export const AccountModal: React.FC<AccountModalProps> = ({
   const [resetRequestMessage, setResetRequestMessage] = useState<string | null>(null);
   const [verificationMessage, setVerificationMessage] = useState<string | null>(null);
   const [unverifiedEmail, setUnverifiedEmail] = useState<string | null>(null);
+  const [verificationSending, setVerificationSending] = useState(false);
+  const [resendCooldown, setResendCooldown] = useState(0);
   const [mailStatus, setMailStatus] = useState<{ configured: boolean; issue: string | null } | null>(null);
   const [installable, setInstallable] = useState(false);
   const [installingApp, setInstallingApp] = useState(false);
@@ -100,6 +105,8 @@ export const AccountModal: React.FC<AccountModalProps> = ({
       setResetRequestMessage(null);
       setVerificationMessage(null);
       setUnverifiedEmail(null);
+      setVerificationSending(false);
+      setResendCooldown(0);
       setAccountMessage(null);
       setAccountError(null);
       setDeleteOpen(false);
@@ -107,6 +114,15 @@ export const AccountModal: React.FC<AccountModalProps> = ({
       setMode('signin');
     }
   }, [isOpen]);
+
+  // Décompte du délai d'attente avant de pouvoir renvoyer un e-mail de confirmation.
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = window.setInterval(() => {
+      setResendCooldown((seconds) => (seconds <= 1 ? 0 : seconds - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [resendCooldown]);
 
   // L'envoi d'e-mails peut ne pas être configuré : on le dit avant la demande.
   useEffect(() => {
@@ -209,10 +225,12 @@ export const AccountModal: React.FC<AccountModalProps> = ({
   };
 
   const handleResendVerification = async () => {
+    if (verificationSending || resendCooldown > 0) return;
     const target = (unverifiedEmail || session?.user?.email || email).trim();
     if (!target) return;
-    setBusy(true);
+    setVerificationSending(true);
     setError(null);
+    setVerificationMessage(null);
     try {
       const response = await resendVerificationEmail(target, `${window.location.origin}/`);
       if (response?.error) {
@@ -220,11 +238,12 @@ export const AccountModal: React.FC<AccountModalProps> = ({
         return;
       }
       setError(null);
+      setResendCooldown(RESEND_COOLDOWN_SECONDS);
       setVerificationMessage(`Nouvel e-mail de confirmation envoyé à ${target}. Vérifiez votre boîte de réception.`);
     } catch {
       setError('Envoi impossible. Vérifiez votre réseau et réessayez.');
     } finally {
-      setBusy(false);
+      setVerificationSending(false);
     }
   };
 
@@ -386,11 +405,20 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                       <button
                         type="button"
                         onClick={handleResendVerification}
-                        disabled={busy}
-                        className="w-full text-amber-900 text-xs font-bold disabled:opacity-60"
+                        disabled={busy || verificationSending || resendCooldown > 0}
+                        className="w-full text-amber-900 text-xs font-bold disabled:opacity-60 disabled:cursor-not-allowed"
                       >
-                        Renvoyer l'e-mail de confirmation
+                        {verificationSending
+                          ? 'Envoi en cours…'
+                          : resendCooldown > 0
+                            ? `Nouvel envoi possible dans ${resendCooldown} s`
+                            : "Renvoyer l'e-mail de confirmation"}
                       </button>
+                      {!verificationSending && resendCooldown > 0 && (
+                        <p className="text-[11px] text-amber-800 text-center">
+                          Attendez {resendCooldown} s avant de demander un nouveau lien.
+                        </p>
+                      )}
                     </div>
                   )}
 
@@ -571,6 +599,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                           setEmail(e.target.value);
                           setUnverifiedEmail(null);
                           setVerificationMessage(null);
+                          setResendCooldown(0);
                         }}
                         autoComplete="email"
                         placeholder="vous@exemple.fr"
@@ -634,16 +663,34 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                     </p>
                   )}
 
+                  {verificationSending && (
+                    <p role="status" aria-live="polite" className="text-xs text-slate-600 bg-slate-50 rounded-xl p-3">
+                      Envoi de l'e-mail de confirmation en cours… Patientez quelques secondes.
+                    </p>
+                  )}
+
                   {unverifiedEmail && mode === 'signin' && (
-                    <button
-                      type="button"
-                      onClick={handleResendVerification}
-                      disabled={busy}
-                      className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-amber-50 text-amber-900 text-xs font-bold hover:bg-amber-100 transition disabled:opacity-60"
-                    >
-                      <Mail className="w-4 h-4" />
-                      {busy ? 'Envoi…' : "Renvoyer l'e-mail de confirmation"}
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onClick={handleResendVerification}
+                        disabled={busy || verificationSending || resendCooldown > 0}
+                        className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-amber-50 text-amber-900 text-xs font-bold hover:bg-amber-100 transition disabled:opacity-60 disabled:cursor-not-allowed"
+                      >
+                        <Mail className="w-4 h-4" />
+                        {verificationSending
+                          ? 'Envoi en cours…'
+                          : resendCooldown > 0
+                            ? `Nouvel envoi possible dans ${resendCooldown} s`
+                            : "Renvoyer l'e-mail de confirmation"}
+                      </button>
+                      {!verificationSending && resendCooldown > 0 && (
+                        <p className="text-[11px] text-slate-500 text-center">
+                          Pour éviter les envois répétés, attendez {resendCooldown} s avant de demander un nouveau
+                          lien.
+                        </p>
+                      )}
+                    </>
                   )}
 
                   {error && (

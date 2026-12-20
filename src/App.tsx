@@ -901,6 +901,10 @@ export default function App() {
     }
   };
 
+  const handleConversationUpdated = (updated: ChatConversation) => {
+    setConversations((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+  };
+
   const handleSendMessage = async (conversationId: string, text: string, offerAmount?: number) => {
     try {
       const res = await fetch(`/api/chat/conversations/${conversationId}/messages`, {
@@ -908,11 +912,15 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text, priceOffer: offerAmount }),
       });
-      if (res.status === 429) {
-        const limitData = await res.json().catch(() => null);
+      if (!res.ok) {
+        const errorData = await res.json().catch(() => null);
         setToastNotif({
-          title: 'Trop de messages',
-          message: limitData?.error || 'Patientez un instant avant de renvoyer un message.',
+          title: res.status === 429 ? 'Trop de messages' : res.status === 403 ? 'Contact bloqué' : 'Message non envoyé',
+          message:
+            errorData?.error ||
+            (res.status === 429
+              ? 'Patientez un instant avant de renvoyer un message.'
+              : 'Réessayez dans quelques instants.'),
         });
         setTimeout(() => setToastNotif(null), 5000);
         return;
@@ -1283,6 +1291,7 @@ export default function App() {
           setActiveConversationId={setActiveConversationId}
           currency={currency}
           onSendMessage={handleSendMessage}
+          onConversationUpdated={handleConversationUpdated}
         />
       )}
 

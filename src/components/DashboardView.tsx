@@ -12,6 +12,7 @@ import {
   Clock,
   FileText,
   Download,
+  Flag,
 } from 'lucide-react';
 import {
   AreaChart,
@@ -34,6 +35,7 @@ import { AdminFAQManager } from './AdminFAQManager';
 import { AdminCategoryManager } from './AdminCategoryManager';
 import { AdminBankSettings } from './AdminBankSettings';
 import { AdminReservationsList } from './AdminReservationsList';
+import { AdminChatModeration } from './AdminChatModeration';
 import { AIRecommendationsSection } from './AIRecommendationsSection';
 
 export interface DashboardViewProps {
@@ -85,7 +87,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 }) => {
   const [dashTab, setDashTab] = useState<'buyer' | 'admin'>(role === 'admin' ? 'admin' : 'buyer');
   const [adminSubTab, setAdminSubTab] = useState<
-    'catalogue' | 'analytics' | 'reservations' | 'bank' | 'categories' | 'faq'
+    'catalogue' | 'analytics' | 'reservations' | 'bank' | 'categories' | 'faq' | 'moderation'
   >('catalogue');
 
   // Un client ne doit jamais rester sur l'onglet d'administration.
@@ -330,6 +332,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               >
                 <MessageSquare className="w-4 h-4 shrink-0" />
                 <span>Gestion de la FAQ</span>
+              </button>
+
+              <button
+                onClick={() => setAdminSubTab('moderation')}
+                className={`w-full text-left px-4 py-3 rounded-2xl font-extrabold text-xs transition flex items-center gap-3 shrink-0 whitespace-nowrap ${
+                  adminSubTab === 'moderation'
+                    ? 'bg-slate-900 text-white shadow-md shadow-slate-900/10'
+                    : 'bg-white text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <Flag className="w-4 h-4 shrink-0" />
+                <span>Modération messagerie</span>
               </button>
             </div>
 
@@ -650,6 +664,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <AdminFAQManager />
                 </div>
               )}
+
+              {adminSubTab === 'moderation' && <AdminChatModeration />}
             </div>
           </div>
 
