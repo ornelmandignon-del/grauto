@@ -56,6 +56,7 @@ export const InstallAppCard: React.FC = () => {
   const [installing, setInstalling] = useState(false);
   const [showGuide, setShowGuide] = useState(false);
   const busyRef = useRef(false);
+  const lastGuideToggleRef = useRef(0);
 
   useEffect(() => {
     const refresh = () => setMode(currentMode());
@@ -72,6 +73,10 @@ export const InstallAppCard: React.FC = () => {
     // Bloque un second clic tant que la boîte native est ouverte.
     if (busyRef.current) return;
     if (mode === 'guide') {
+      // Ignore le second clic d'un double-clic rapide : le guide reste ouvert.
+      const now = Date.now();
+      if (now - lastGuideToggleRef.current < 400) return;
+      lastGuideToggleRef.current = now;
       setShowGuide((v) => !v);
       return;
     }
