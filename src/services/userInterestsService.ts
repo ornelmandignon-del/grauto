@@ -1,4 +1,5 @@
 import { getOrCreateDeviceId } from './deviceId';
+import { getDeviceHeaders } from './clientState';
 import { UserInterestRecord, SearchPreferenceEntry, CollaborativeRecommendationResult, Vehicle } from '../types';
 import {
   buildUserInterestRecord,
@@ -83,7 +84,8 @@ export async function syncUserInterests(explicitUserId?: string): Promise<UserIn
   // 1. Sync to backend database (`userInterestsStore`) for server-side collaborative filtering
   fetch('/api/user-interests', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json', ...getDeviceHeaders() },
     body: JSON.stringify(payload),
   }).catch((err) => {
     console.warn('Backend user_interests sync error:', err);
@@ -102,7 +104,10 @@ export async function loadUserInterestsFromServer(
   if (!userId) return null;
 
   try {
-    const response = await fetch(`/api/user-interests/${encodeURIComponent(userId)}`);
+    const response = await fetch(`/api/user-interests/${encodeURIComponent(userId)}`, {
+      credentials: 'include',
+      headers: { ...getDeviceHeaders() },
+    });
     if (!response.ok) return null;
 
     const payload = await response.json();
@@ -114,7 +119,8 @@ export async function loadUserInterestsFromServer(
     const mergedPayload = sanitizeUserInterestPayload(buildUserInterestRecord(userId));
     fetch('/api/user-interests', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json', ...getDeviceHeaders() },
       body: JSON.stringify(mergedPayload),
     }).catch(() => {});
     return mergedPayload;
@@ -173,7 +179,8 @@ export async function fetchCollaborativeRecommendations(
   try {
     const res = await fetch('/api/recommendations/collaborative', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json', ...getDeviceHeaders() },
       body: JSON.stringify({
         userId,
         userInterests: localInterest,

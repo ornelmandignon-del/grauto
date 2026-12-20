@@ -13,6 +13,7 @@ import { BrandLogo } from './BrandLogo';
 interface FooterProps {
   isAdmin?: boolean;
   onOpenCreateListing: () => void;
+  onOpenFAQ?: () => void;
   onOpenLegalNotice?: (tab?: 'legal' | 'cgu' | 'privacy' | 'cookies') => void;
   onOpenFeedback?: () => void;
 }
@@ -20,11 +21,12 @@ interface FooterProps {
 export const Footer: React.FC<FooterProps> = ({
   isAdmin = false,
   onOpenCreateListing,
+  onOpenFAQ,
   onOpenLegalNotice,
   onOpenFeedback,
 }) => {
   return (
-    <footer className="bg-white text-slate-700 pt-16 pb-8 transition-colors duration-200">
+    <footer className="bg-white text-slate-700 pt-16 pb-28 md:pb-8 transition-colors duration-200">
       <div className="max-w-7xl mx-auto px-4 space-y-12">
         {/* Value Proposition Guarantees Bar */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 p-6 bg-slate-50 rounded-3xl">
@@ -125,6 +127,17 @@ export const Footer: React.FC<FooterProps> = ({
           <div className="space-y-3">
             <h4 className="font-bold text-slate-900 text-sm">Services &amp; Garanties</h4>
             <ul className="space-y-2 text-slate-600">
+              {onOpenFAQ && (
+                <li>
+                  <button
+                    type="button"
+                    onClick={onOpenFAQ}
+                    className="hover:text-slate-900 transition text-left"
+                  >
+                    FAQ — Questions fréquentes
+                  </button>
+                </li>
+              )}
               <li>
                 <a href="#" className="hover:text-slate-900 transition">
                   Financement en 4X sécurisé
@@ -218,7 +231,7 @@ export const Footer: React.FC<FooterProps> = ({
 
         {/* Bottom Copyright */}
         <div className="pt-8 flex flex-col sm:flex-row items-center justify-between text-[11px] text-slate-500 gap-4">
-          <p className="flex items-center gap-2">
+          <p className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-center">
             <span>© 2026 GRAUTOMOBILE Inc. Tous droits réservés.</span>
             <span>•</span>
             <button

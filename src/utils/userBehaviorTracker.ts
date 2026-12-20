@@ -1,4 +1,5 @@
 import { Vehicle, VehicleFilter, UserInterestRecord, SearchPreferenceEntry } from '../types';
+import { pushClientBehavior, fetchClientBehavior } from '../services/clientState';
 
 export interface ViewedVehicleRecord {
   id: string;
@@ -73,6 +74,22 @@ export function getStoredUserBehavior(): {
   }
 }
 
+let behaviorPushTimer: ReturnType<typeof setTimeout> | null = null;
+
+function scheduleBehaviorPush(data: {
+  viewedVehicles: ViewedVehicleRecord[];
+  searches: SearchRecord[];
+  favoriteIds: string[];
+  comparedIds: string[];
+}) {
+  if (typeof window === 'undefined') return;
+  if (behaviorPushTimer) clearTimeout(behaviorPushTimer);
+  behaviorPushTimer = setTimeout(() => {
+    behaviorPushTimer = null;
+    pushClientBehavior(data).catch(() => {});
+  }, 500);
+}
+
 function saveUserBehavior(data: {
   viewedVehicles: ViewedVehicleRecord[];
   searches: SearchRecord[];
@@ -82,9 +99,58 @@ function saveUserBehavior(data: {
   try {
     if (typeof window === 'undefined') return;
     localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+    scheduleBehaviorPush(data);
   } catch (err) {
     console.error('Failed to save user behavior:', err);
   }
+}
+
+/** Fusionne le suivi comportemental stocké côté serveur avec le suivi local. */
+export async function hydrateUserBehaviorFromServer(): Promise<boolean> {
+  const remote = await fetchClientBehavior();
+  if (!remote) return false;
+  const current = getStoredUserBehavior();
+  let changed = false;
+
+  const viewsById = new Map(current.viewedVehicles.map((item) => [item.id, item]));
+  for (const item of remote.viewedVehicles || []) {
+    if (!item || typeof item.id !== 'string') continue;
+    const existing = viewsById.get(item.id);
+    if (!existing || (item.timestamp || 0) > (existing.timestamp || 0)) {
+      viewsById.set(item.id, item);
+      changed = true;
+    }
+  }
+  current.viewedVehicles = Array.from(viewsById.values())
+    .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))
+    .slice(0, 50);
+
+  const searchesByTimestamp = new Map(current.searches.map((item) => [item.timestamp, item]));
+  for (const item of remote.searches || []) {
+    if (!item || typeof item.timestamp !== 'number' || searchesByTimestamp.has(item.timestamp)) continue;
+    searchesByTimestamp.set(item.timestamp, item);
+    changed = true;
+  }
+  current.searches = Array.from(searchesByTimestamp.values())
+    .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))
+    .slice(0, 30);
+
+  const favoriteIds = Array.from(new Set([...current.favoriteIds, ...(remote.favoriteIds || [])])).slice(0, 100);
+  if (favoriteIds.length !== current.favoriteIds.length) {
+    current.favoriteIds = favoriteIds;
+    changed = true;
+  }
+  const comparedIds = Array.from(new Set([...current.comparedIds, ...(remote.comparedIds || [])])).slice(0, 20);
+  if (comparedIds.length !== current.comparedIds.length) {
+    current.comparedIds = comparedIds;
+    changed = true;
+  }
+
+  if (changed) {
+    saveUserBehavior(current);
+    emitInterestsUpdated('merge');
+  }
+  return changed;
 }
 
 export function trackVehicleView(vehicle: Vehicle): void {

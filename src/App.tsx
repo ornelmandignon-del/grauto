@@ -1,4 +1,12 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { Suspense } from 'react';
+
+import {
+  Bell,
+  X,
+  Star,
+} from 'lucide-react';
+
 import {
   Vehicle,
   VehicleFilter,
@@ -11,15 +19,14 @@ import {
   AlertNotification,
 } from './types';
 import { Header } from './components/Header';
+import { MobileDock, MobileTab } from './components/MobileDock';
 import { HeroSlider } from './components/HeroSlider';
 import { QuickSearchBox } from './components/QuickSearchBox';
 import { VehicleGrid } from './components/VehicleGrid';
 import { VehicleDetailModal } from './components/VehicleDetailModal';
-import { Payment4xModal } from './components/Payment4xModal';
 import { LiveChatDrawer } from './components/LiveChatDrawer';
 import { CreateListingModal } from './components/CreateListingModal';
 import { CompareModal } from './components/CompareModal';
-import { LoanCalculatorModal } from './components/LoanCalculatorModal';
 import { AIChatbotDrawer } from './components/AIChatbotDrawer';
 import { ReportModal } from './components/ReportModal';
 import { QRCodeModal } from './components/QRCodeModal';
@@ -30,44 +37,81 @@ import { LegalNoticeModal } from './components/LegalNoticeModal';
 import { FeedbackModal } from './components/FeedbackModal';
 import { AccountModal } from './components/AccountModal';
 import { ResetPasswordModal } from './components/ResetPasswordModal';
-import { DashboardView } from './components/DashboardView';
 import { Footer } from './components/Footer';
 import { FAQSection } from './components/FAQSection';
 import { AIRecommendationsSection } from './components/AIRecommendationsSection';
-import { Bell, X, Star } from 'lucide-react';
 import {
   getStoredFavoritesSet,
   saveStoredFavoritesSet,
   checkFavoritePriceDrops,
+  hydrateFavoritePriceStateFromServer,
 } from './utils/favoritePriceDropNotifier';
-import { trackVehicleView, trackSearch, trackFavoriteIds, trackCompareIds } from './utils/userBehaviorTracker';
+import {
+  trackVehicleView,
+  trackSearch,
+  trackFavoriteIds,
+  trackCompareIds,
+  hydrateUserBehaviorFromServer,
+} from './utils/userBehaviorTracker';
 import {
   initUserInterestsTracking,
   loadUserInterestsFromServer,
   getActiveInterestsUserId,
   setActiveAccountUserId,
 } from './services/userInterestsService';
-import { applyGoogleTranslation, getSavedOrDetectedLanguage } from './utils/googleTranslate';
+import { applyGoogleTranslation, getSavedOrDetectedLanguage, SUPPORTED_LANGUAGES } from './utils/googleTranslate';
+import { registerDevice, fetchClientPreferences, pushClientPreferences, getDeviceHeaders } from './services/clientState';
 import { useAccountSession } from './lib/authClient';
 import { fetchAccountFavorites, pushAccountFavorites } from './services/accountFavorites';
 import type { SyncResult } from './services/accountFavorites';
 import { describeFavoriteSyncFailure } from './services/accountFavorites';
 import { getDeepLinkedVehicleId, vehicleDeepLinkHash, clearVehicleDeepLink } from './utils/vehicleDeepLink';
 import { getPasswordResetToken, clearPasswordResetLink } from './utils/passwordResetLink';
+import { isFaqHash, openFaqUrl, leaveFaqUrl } from './utils/faqLink';
+
+// Wrappers lazy pour les modaux non critiques et la vue admin
+const LazyDashboardView = React.lazy(() => import('./components/DashboardView').then(m => ({ default: m.DashboardView })));
+const LazyPayment4xModal = React.lazy(() => import('./components/Payment4xModal').then(m => ({ default: m.Payment4xModal })));
+const LazyLoanCalculatorModal = React.lazy(() => import('./components/LoanCalculatorModal').then(m => ({ default: m.LoanCalculatorModal })));
+// DashboardView est exclusivement dans un écran admin et chargé à la demande.
 
 export default function App() {
-  // Global Application State
   const [vehicles, setVehicles] = useState<Vehicle[]>([]);
+
   const [loading, setLoading] = useState(true);
   const [currency, setCurrency] = useState<Currency>('EUR');
   const [language, setLanguage] = useState<Language>(() => getSavedOrDetectedLanguage());
   const [role, setRole] = useState<Role>('buyer');
-  const [viewMode, setViewMode] = useState<'marketplace' | 'dashboard'>('marketplace');
+  const [viewMode, setViewMode] = useState<'marketplace' | 'faq' | 'dashboard'>(() => (isFaqHash() ? 'faq' : 'marketplace'));
+  const [mobileTab, setMobileTab] = useState<MobileTab>('home');
 
   useEffect(() => {
     // Synchronize Google Translate with active language choice
     applyGoogleTranslation(language);
   }, [language]);
+
+  const handleLanguageChange = (lang: Language) => {
+    setLanguage(lang);
+    void pushClientPreferences({ language: lang }).catch(() => {});
+  };
+
+  // Identifiant d'appareil et langue choisie : enregistrés côté serveur.
+  useEffect(() => {
+    registerDevice().catch(() => {});
+    let cancelled = false;
+    fetchClientPreferences()
+      .then((remote) => {
+        if (cancelled || !remote?.language) return;
+        const remoteLang = remote.language;
+        if (SUPPORTED_LANGUAGES.some((item) => item.code === remoteLang)) {
+          setLanguage((prev) => (prev === remoteLang ? prev : (remoteLang as Language)));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Search & Filters State
   const [filters, setFilters] = useState<VehicleFilter>({
@@ -77,6 +121,12 @@ export default function App() {
 
   // User Selections & Interactions State
   const [favoritesSet, setFavoritesSet] = useState<Set<string>>(() => getStoredFavoritesSet());
+  const favoritesSetRef = useRef(favoritesSet);
+  const [favoritesHydratedFor, setFavoritesHydratedFor] = useState<string | null>(null);
+
+  useEffect(() => {
+    favoritesSetRef.current = favoritesSet;
+  }, [favoritesSet]);
   const [compareSet, setCompareSet] = useState<Set<string>>(new Set());
   const [showFavoritesOnly, setShowFavoritesOnly] = useState(false);
   const { data: authSession } = useAccountSession();
@@ -105,6 +155,11 @@ export default function App() {
       cancelled = true;
     };
   }, [accountUserId]);
+  // Le tableau de bord est réservé à l'administrateur : un client ne peut pas y rester.
+  useEffect(() => {
+    if (role !== 'admin' && viewMode === 'dashboard') setViewMode('marketplace');
+  }, [role, viewMode]);
+
   const [passwordResetToken, setPasswordResetToken] = useState<string | null>(() => getPasswordResetToken());
   const [isSyncingRemote, setIsSyncingRemote] = useState(false);
 
@@ -194,9 +249,10 @@ export default function App() {
       const data = await res.json();
       if (Array.isArray(data)) {
         setConversations(data);
-        if (data.length > 0 && !activeConversationId) {
-          setActiveConversationId(data[0].id);
-        }
+        // Garde la conversation ouverte ; le rafraîchissement périodique ne la remplace pas.
+        setActiveConversationId((prev) =>
+          prev && data.some((c) => c.id === prev) ? prev : (data[0]?.id ?? null),
+        );
       }
     } catch (err) {
       console.error('Error fetching conversations:', err);
@@ -215,9 +271,16 @@ export default function App() {
 
   const fetchAlerts = async () => {
     try {
-      const res = await fetch('/api/alerts');
+      const res = await fetch('/api/alerts', {
+        headers: { ...getDeviceHeaders() },
+        cache: 'no-store',
+      });
+      if (!res.ok) return;
       const data = await res.json();
-      if (Array.isArray(data)) setAlerts(data);
+      if (Array.isArray(data)) {
+        // Ne remplace l'état que si le contenu a changé : évite les rendus inutiles.
+        setAlerts((prev) => (JSON.stringify(prev) === JSON.stringify(data) ? prev : data));
+      }
     } catch (err) {
       console.error('Error fetching alerts:', err);
     }
@@ -225,9 +288,15 @@ export default function App() {
 
   const fetchAlertNotifications = async () => {
     try {
-      const res = await fetch('/api/alerts/notifications');
+      const res = await fetch('/api/alerts/notifications', {
+        headers: { ...getDeviceHeaders() },
+        cache: 'no-store',
+      });
+      if (!res.ok) return;
       const data = await res.json();
-      if (Array.isArray(data)) setNotifications(data);
+      if (Array.isArray(data)) {
+        setNotifications((prev) => (JSON.stringify(prev) === JSON.stringify(data) ? prev : data));
+      }
     } catch (err) {
       console.error('Error fetching alert notifications:', err);
     }
@@ -241,8 +310,39 @@ export default function App() {
   useEffect(() => {
     fetchAlerts();
     fetchAlertNotifications();
-    return initUserInterestsTracking();
-  }, []);
+
+    // Rafraîchissement léger : toutes les 30 s, seulement quand l'onglet est
+    // visible, sans requêtes superposées. Retour sur l'onglet, focus ou reconnexion
+    // réseau : mise à jour immédiate.
+    const ALERT_REFRESH_MS = 30_000;
+    let inFlight = false;
+    const refreshIfVisible = async () => {
+      if (inFlight || document.visibilityState === 'hidden') return;
+      inFlight = true;
+      try {
+        await Promise.all([fetchAlerts(), fetchAlertNotifications()]);
+      } finally {
+        inFlight = false;
+      }
+    };
+    const timer = window.setInterval(() => {
+      void refreshIfVisible();
+    }, ALERT_REFRESH_MS);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') void refreshIfVisible();
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('focus', refreshIfVisible);
+    window.addEventListener('online', refreshIfVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('focus', refreshIfVisible);
+      window.removeEventListener('online', refreshIfVisible);
+    };
+  }, [accountUserId]);
+
+  useEffect(() => initUserInterestsTracking(), []);
 
   // Messagerie : réservée aux comptes connectés, l'API répond 401 sans session.
   useEffect(() => {
@@ -273,13 +373,14 @@ export default function App() {
   useEffect(() => {
     setActiveAccountUserId(accountUserId);
     if (vehicles.length > 0) {
+      hydrateUserBehaviorFromServer().catch(() => {});
       loadUserInterestsFromServer(getActiveInterestsUserId(), vehicles).catch(() => {});
     }
   }, [vehicles.length, accountUserId]);
 
-  // Après connexion : les favoris du compte remplacent ceux de l'appareil
+  // Après connexion : les favoris du compte et ceux de l'appareil sont fusionnés
   const handleRemoteFavorites = (remoteFavorites: string[]) => {
-    setFavoritesSet(new Set(remoteFavorites));
+    setFavoritesSet((prev) => new Set([...prev, ...remoteFavorites]));
   };
 
   // Trace le dernier échec de synchronisation, pour ne pas répéter le même message
@@ -349,13 +450,16 @@ export default function App() {
     setTimeout(() => setToastNotif(null), 10000);
   };
 
-  // Favoris du compte : relus à chaque connexion
+  // Favoris du compte : relus à chaque connexion, puis fusionnés avec ceux de l'appareil.
+  // Tant que l'utilisateur n'est pas connecté, les favoris restent locaux.
   useEffect(() => {
     if (!accountUserId) {
       favoriteSyncFailureRef.current = null;
+      setFavoritesHydratedFor(null);
       return;
     }
     let cancelled = false;
+    setFavoritesHydratedFor(null);
 
     fetchAccountFavorites().then((result) => {
       if (cancelled) return;
@@ -364,7 +468,10 @@ export default function App() {
         return;
       }
       favoriteSyncFailureRef.current = null;
-      setFavoritesSet(new Set(result.data));
+      const local = Array.from(favoritesSetRef.current);
+      const merged = Array.from(new Set([...local, ...result.data]));
+      setFavoritesSet(new Set(merged));
+      setFavoritesHydratedFor(accountUserId);
     });
 
     return () => {
@@ -377,7 +484,7 @@ export default function App() {
     saveStoredFavoritesSet(favoritesSet);
     trackFavoriteIds(favoritesSet);
 
-    if (!accountUserId) return;
+    if (!accountUserId || favoritesHydratedFor !== accountUserId) return;
     let cancelled = false;
 
     pushAccountFavorites(Array.from(favoritesSet)).then((result) => {
@@ -388,26 +495,64 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [favoritesSet, accountUserId]);
+  }, [favoritesSet, accountUserId, favoritesHydratedFor]);
 
   useEffect(() => {
     trackCompareIds(compareSet);
   }, [compareSet]);
 
-  // Check price drops on favorite vehicles stored in localStorage
+  // Check price drops on favorite vehicles (état local synchronisé avec le serveur)
   useEffect(() => {
-    if (vehicles.length > 0 && favoritesSet.size > 0) {
-      const newLocalDrops = checkFavoritePriceDrops(vehicles, favoritesSet, currency);
-      if (newLocalDrops.length > 0) {
-        const topDrop = newLocalDrops[0];
-        setToastNotif({
-          title: 'Baisse de Prix Favori (LocalStorage)',
-          message: `${topDrop.title} a baissé de ${topDrop.dropAmount.toLocaleString()} € (-${topDrop.dropPercentage}%). Alerte navigateur enregistrée.`,
-        });
-        setTimeout(() => setToastNotif(null), 6000);
-      }
-    }
+    if (vehicles.length === 0 || favoritesSet.size === 0) return;
+    let cancelled = false;
+    hydrateFavoritePriceStateFromServer()
+      .catch(() => {})
+      .then(() => {
+        if (cancelled) return;
+        const newLocalDrops = checkFavoritePriceDrops(vehicles, favoritesSet, currency);
+        if (newLocalDrops.length > 0) {
+          const topDrop = newLocalDrops[0];
+          setToastNotif({
+            title: 'Baisse de Prix Favori',
+            message: `${topDrop.title} a baissé de ${topDrop.dropAmount.toLocaleString()} € (-${topDrop.dropPercentage}%). Alerte navigateur enregistrée.`,
+          });
+          setTimeout(() => setToastNotif(null), 6000);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [vehicles, favoritesSet, currency]);
+
+  // Lien de gestion des alertes reçu par e-mail : #/alertes ouvre la fenêtre « Alertes Prix ».
+  useEffect(() => {
+    const syncAlertsFromUrl = () => {
+      if ((window.location.hash || '').toLowerCase() === '#/alertes') {
+        setIsAlertsManagerOpen(true);
+      }
+    };
+    syncAlertsFromUrl();
+    window.addEventListener('hashchange', syncAlertsFromUrl);
+    return () => window.removeEventListener('hashchange', syncAlertsFromUrl);
+  }, []);
+
+  // URL #/faq : ouverture directe, partage et boutons précédent/suivant du navigateur
+  useEffect(() => {
+    const syncFaqFromUrl = () => {
+      if (isFaqHash()) {
+        setViewMode('faq');
+        setShowFavoritesOnly(false);
+      } else {
+        setViewMode((prev) => (prev === 'faq' ? 'marketplace' : prev));
+      }
+    };
+    window.addEventListener('hashchange', syncFaqFromUrl);
+    window.addEventListener('popstate', syncFaqFromUrl);
+    return () => {
+      window.removeEventListener('hashchange', syncFaqFromUrl);
+      window.removeEventListener('popstate', syncFaqFromUrl);
+    };
+  }, []);
 
   // Lien de réinitialisation de mot de passe reçu par e-mail (/reset-password?token=…)
   useEffect(() => {
@@ -481,7 +626,10 @@ export default function App() {
   // Alert Handlers
   const handleToggleAlert = async (alertId: string) => {
     try {
-      const res = await fetch(`/api/alerts/${alertId}/toggle`, { method: 'PATCH' });
+      const res = await fetch(`/api/alerts/${alertId}/toggle`, {
+        method: 'PATCH',
+        headers: { ...getDeviceHeaders() },
+      });
       const updated = await res.json();
       if (updated && updated.id) {
         setAlerts((prev) => prev.map((a) => (a.id === alertId ? updated : a)));
@@ -522,7 +670,10 @@ export default function App() {
 
     try {
       if (deleteConfirmation.type === 'alert') {
-        const res = await fetch(`/api/alerts/${deleteConfirmation.id}`, { method: 'DELETE' });
+        const res = await fetch(`/api/alerts/${deleteConfirmation.id}`, {
+          method: 'DELETE',
+          headers: { ...getDeviceHeaders() },
+        });
         if (res.ok) {
           setAlerts((prev) => prev.filter((a) => a.id !== deleteConfirmation.id));
           setToastNotif({
@@ -555,7 +706,10 @@ export default function App() {
 
   const handleMarkNotificationRead = async (notifId: string) => {
     try {
-      await fetch(`/api/alerts/notifications/${notifId}/read`, { method: 'POST' });
+      await fetch(`/api/alerts/notifications/${notifId}/read`, {
+        method: 'POST',
+        headers: { ...getDeviceHeaders() },
+      });
       setNotifications((prev) => prev.map((n) => (n.id === notifId ? { ...n, read: true } : n)));
     } catch (err) {
       console.error('Error marking notification read:', err);
@@ -564,7 +718,10 @@ export default function App() {
 
   const handleMarkAllNotificationsRead = async () => {
     try {
-      await fetch('/api/alerts/notifications/read-all', { method: 'POST' });
+      await fetch('/api/alerts/notifications/read-all', {
+        method: 'POST',
+        headers: { ...getDeviceHeaders() },
+      });
       setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
     } catch (err) {
       console.error('Error marking all notifications read:', err);
@@ -575,7 +732,7 @@ export default function App() {
     try {
       const res = await fetch(`/api/vehicles/${vehicleId}/simulate-price-drop`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...getDeviceHeaders() },
         body: JSON.stringify({ dropAmount }),
       });
       const data = await res.json();
@@ -755,6 +912,72 @@ export default function App() {
     setSelectedVehicle(newVehicle);
   };
 
+  // Quitte la FAQ et retire #/faq de l'URL (retour navigateur si l'entrée vient de l'application).
+  const leaveFaq = () => {
+    leaveFaqUrl();
+    setViewMode((prev) => (prev === 'faq' ? 'marketplace' : prev));
+  };
+
+  // Ouvre (ou referme) l'affichage des favoris : partagé par l'en-tête et le dock mobile.
+  const openFavorites = () => {
+    leaveFaq();
+    setViewMode('marketplace');
+    if (!showFavoritesOnly) {
+      if (favoritesSet.size === 0) {
+        setToastNotif({
+          title: 'Aucun favori',
+          message:
+            "Vous n'avez encore aucun véhicule dans vos favoris. Cliquez sur le cœur d'une annonce pour l'ajouter.",
+        });
+        setTimeout(() => setToastNotif(null), 4000);
+      } else {
+        setShowFavoritesOnly(true);
+        setToastNotif({
+          title: 'Vos favoris',
+          message: `Affichage de vos ${favoritesSet.size} véhicule(s) favori(s).`,
+        });
+        setTimeout(() => setToastNotif(null), 4000);
+      }
+    } else {
+      setShowFavoritesOnly(false);
+      setToastNotif({
+        title: 'Catalogue complet',
+        message: 'Affichage de tous les véhicules.',
+      });
+      setTimeout(() => setToastNotif(null), 4000);
+    }
+  };
+
+  const openFaq = () => {
+    openFaqUrl();
+    setViewMode('faq');
+    setShowFavoritesOnly(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  // Navigation du dock en bas d'écran sur téléphone.
+  const handleMobileTab = (tab: MobileTab) => {
+    setMobileTab(tab);
+    if (tab === 'home') {
+      leaveFaq();
+      setViewMode('marketplace');
+      setShowFavoritesOnly(false);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } else if (tab === 'explore') {
+      leaveFaq();
+      setViewMode('marketplace');
+      window.setTimeout(() => {
+        document.getElementById('quick-search-box')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 50);
+    } else if (tab === 'alerts') {
+      setIsAlertsManagerOpen(true);
+    } else if (tab === 'favorites') {
+      openFavorites();
+    } else if (tab === 'account') {
+      setIsAccountOpen(true);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 font-sans flex flex-col selection:bg-slate-900 selection:text-white">
       {/* Top Main Navigation Header */}
@@ -763,38 +986,12 @@ export default function App() {
         currency={currency}
         setCurrency={setCurrency}
         language={language}
-        setLanguage={setLanguage}
+        setLanguage={handleLanguageChange}
         favoritesCount={favoritesSet.size}
         compareCount={compareSet.size}
         unreadChatCount={conversations.reduce((total, conv) => total + (conv.unreadCount || 0), 0)}
         unreadAlertsCount={notifications.filter((n) => !n.read).length}
-        onOpenFavorites={() => {
-          setViewMode('marketplace');
-          if (!showFavoritesOnly) {
-            if (favoritesSet.size === 0) {
-              setToastNotif({
-                title: 'Aucun favori',
-                message:
-                  "Vous n'avez encore aucun véhicule dans vos favoris. Cliquez sur le cœur d'une annonce pour l'ajouter.",
-              });
-              setTimeout(() => setToastNotif(null), 4000);
-            } else {
-              setShowFavoritesOnly(true);
-              setToastNotif({
-                title: 'Vos favoris',
-                message: `Affichage de vos ${favoritesSet.size} véhicule(s) favori(s).`,
-              });
-              setTimeout(() => setToastNotif(null), 4000);
-            }
-          } else {
-            setShowFavoritesOnly(false);
-            setToastNotif({
-              title: 'Catalogue complet',
-              message: 'Affichage de tous les véhicules.',
-            });
-            setTimeout(() => setToastNotif(null), 4000);
-          }
-        }}
+        onOpenFavorites={openFavorites}
         onOpenCompare={() => setIsCompareOpen(true)}
         canUseChat={canUseChat}
         onOpenChat={() => setIsChatOpen(true)}
@@ -805,15 +1002,18 @@ export default function App() {
         onOpenFeedback={() => setIsFeedbackModalOpen(true)}
         onOpenAccount={() => setIsAccountOpen(true)}
         onNavigateHome={() => {
+          leaveFaq();
           setViewMode('marketplace');
           setShowFavoritesOnly(false);
+          setMobileTab('home');
         }}
-        onOpenDashboard={() => setViewMode('dashboard')}
+        onOpenFAQ={openFaq}
+        onOpenDashboard={role === 'admin' ? () => setViewMode('dashboard') : undefined}
       />
 
       {/* Floating Toast Notification Banner */}
       {toastNotif && (
-        <div className="fixed top-20 right-4 z-50 max-w-sm bg-slate-900 text-white p-4 rounded-2xl shadow-2xl flex items-start gap-3 animate-in slide-in-from-top-4 duration-300">
+        <div className="fixed top-20 left-4 right-4 z-50 sm:left-auto sm:right-4 sm:max-w-sm bg-slate-900 text-white p-4 rounded-2xl shadow-2xl flex items-start gap-3 animate-in slide-in-from-top-4 duration-300">
           <div className="p-2 rounded-xl bg-zinc-800 text-amber-400 shrink-0">
             <Bell className="w-5 h-5 animate-bounce" />
           </div>
@@ -836,16 +1036,16 @@ export default function App() {
       )}
 
       {/* Main View Area Switcher */}
-      {viewMode === 'marketplace' ? (
-        <main className="flex-1 pb-16 animate-fade-in-up">
-          {/* Top Hero Featured Vehicles Slider */}
+      {viewMode === 'marketplace' || (viewMode === 'dashboard' && role !== 'admin') ? (
+        <main className="flex-1 pb-28 md:pb-16 animate-fade-in-up">
           <HeroSlider
             vehicles={vehicles}
             currency={currency}
             onSelectVehicle={handleSelectVehicle}
+            favoritesSet={favoritesSet}
+            onToggleFavorite={handleToggleFavorite}
           />
 
-          {/* Quick Search Multi-Criteria Box */}
           <QuickSearchBox
             filters={filters}
             setFilters={setFilters}
@@ -858,7 +1058,6 @@ export default function App() {
             totalResults={vehicles.length}
           />
 
-          {/* Vehicle Grid & Active Filters */}
           <VehicleGrid
             vehicles={showFavoritesOnly ? vehicles.filter((v) => favoritesSet.has(v.id)) : vehicles}
             currency={currency}
@@ -878,7 +1077,6 @@ export default function App() {
             onOpenAccount={() => setIsAccountOpen(true)}
           />
 
-          {/* Recommended for You - Collaborative Filtering Homepage Section */}
           <AIRecommendationsSection
             vehicles={vehicles}
             currency={currency}
@@ -891,30 +1089,52 @@ export default function App() {
             onStartChat={handleStartChatWithSeller}
           />
 
-          {/* Interactive FAQ Accordion Section */}
+        </main>
+      ) : viewMode === 'faq' ? (
+        <main className="flex-1 pb-28 md:pb-16 animate-fade-in-up">
+          <div className="bg-white border-b border-slate-100">
+            <div className="max-w-5xl mx-auto px-4 py-5 md:py-6 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500">Centre d'aide</p>
+                <h1 className="text-lg sm:text-xl font-medium text-slate-900 tracking-tight">FAQ GRAUTOMOBILE</h1>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  leaveFaq();
+                  setMobileTab('home');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium transition"
+              >
+                ← Retour à l'accueil
+              </button>
+            </div>
+          </div>
           <FAQSection
             onOpenChat={canUseChat ? () => setIsChatOpen(true) : undefined}
             onOpenAIChatbot={() => setIsAIChatbotOpen(true)}
           />
         </main>
       ) : (
-        /* Dashboard & Analytics View */
-        <main className="flex-1 pb-16 animate-fade-in-up">
-          <DashboardView
-            role={role}
-            currency={currency}
-            vehicles={vehicles}
-            favoritesSet={favoritesSet}
-            compareSet={compareSet}
-            accountUserId={accountUserId}
-            onToggleFavorite={handleToggleFavorite}
-            onToggleCompare={handleToggleCompare}
-            onSelectVehicle={handleSelectVehicle}
-            onStartChat={handleStartChatWithSeller}
-            onOpenCreateListing={openCreateListing}
-            onDeleteVehicle={handleRequestDeleteVehicle}
-            stats={dashboardStats}
-          />
+        <main className="flex-1 pb-28 md:pb-16 animate-fade-in-up">
+          <Suspense fallback={<div className="flex-1 flex items-center justify-center"><div className="p-8 text-slate-400 text-sm">Chargement…</div></div>}>
+            <LazyDashboardView
+              role={role}
+              currency={currency}
+              vehicles={vehicles}
+              favoritesSet={favoritesSet}
+              compareSet={compareSet}
+              accountUserId={accountUserId}
+              onToggleFavorite={handleToggleFavorite}
+              onToggleCompare={handleToggleCompare}
+              onSelectVehicle={handleSelectVehicle}
+              onStartChat={handleStartChatWithSeller}
+              onOpenCreateListing={openCreateListing}
+              onDeleteVehicle={role === 'admin' ? handleRequestDeleteVehicle : undefined}
+              stats={dashboardStats}
+            />
+          </Suspense>
         </main>
       )}
 
@@ -922,8 +1142,21 @@ export default function App() {
       <Footer
         isAdmin={role === 'admin'}
         onOpenCreateListing={openCreateListing}
+        onOpenFAQ={openFaq}
         onOpenLegalNotice={(tab) => setLegalNoticeTab(tab || 'legal')}
         onOpenFeedback={() => setIsFeedbackModalOpen(true)}
+      />
+
+      {/* Dock de navigation mobile (écran téléphone) */}
+      <MobileDock
+        activeTab={mobileTab}
+        favoritesCount={favoritesSet.size}
+        unreadAlertsCount={notifications.filter((n) => !n.read).length}
+        onHome={() => handleMobileTab('home')}
+        onExplore={() => handleMobileTab('explore')}
+        onAlerts={() => handleMobileTab('alerts')}
+        onFavorites={() => handleMobileTab('favorites')}
+        onAccount={() => handleMobileTab('account')}
       />
 
       {/* Floating Quick Feedback Trigger (Bottom Left) */}
@@ -931,7 +1164,7 @@ export default function App() {
         id="floating-feedback-trigger-btn"
         type="button"
         onClick={() => setIsFeedbackModalOpen(true)}
-        className="fixed bottom-4 left-4 z-40 bg-white/95 backdrop-blur-md hover:bg-slate-50 text-slate-800 shadow-md hover:shadow-lg rounded-full px-3 py-1.5 text-xs font-medium flex items-center gap-1.5 transition-all duration-200 hover:scale-105 active:scale-95 group"
+        className="fixed bottom-4 left-4 z-40 hidden md:flex bg-white/95 backdrop-blur-md hover:bg-slate-50 text-slate-800 shadow-md hover:shadow-lg rounded-full px-3 py-1.5 text-xs font-medium items-center gap-1.5 transition-all duration-200 hover:scale-105 active:scale-95 group"
         title="Donner votre avis sur GRAUTOMOBILE"
       >
         <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-400 group-hover:rotate-12 transition-transform" />
@@ -955,6 +1188,7 @@ export default function App() {
         }}
         // Suppression réservée à l'administrateur : un visiteur ne doit pas voir
         // ce bouton, que le serveur refuserait de toute façon.
+        isAdmin={role === 'admin'}
         onDeleteVehicle={role === 'admin' ? handleRequestDeleteVehicle : undefined}
         onOpenPayment4x={(v) => setPayment4xTargetVehicle(v)}
         onOpenAIChat={(v) => {
@@ -965,19 +1199,21 @@ export default function App() {
         onSelectVehicle={setSelectedVehicle}
       />
 
-      <Payment4xModal
-        vehicle={payment4xTargetVehicle}
-        currency={currency}
-        isOpen={payment4xTargetVehicle !== null}
-        onClose={() => setPayment4xTargetVehicle(null)}
-        onOrderCreated={(order) => {
-          setToastNotif({
-            title: 'Réservation 4X enregistrée !',
-            message: `Dossier ${order.referenceCode} enregistré localement. Aucun paiement n'a été effectué : le parcours de commande est désactivé.`,
-          });
-          setTimeout(() => setToastNotif(null), 6000);
-        }}
-      />
+      <Suspense fallback={<div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center"><p className="text-slate-400 text-xs">Chargement…</p></div>}>
+        <LazyPayment4xModal
+          vehicle={payment4xTargetVehicle}
+          currency={currency}
+          isOpen={payment4xTargetVehicle !== null}
+          onClose={() => setPayment4xTargetVehicle(null)}
+          onOrderCreated={(order) => {
+            setToastNotif({
+              title: 'Réservation 4X enregistrée !',
+              message: `Dossier ${order.referenceCode} enregistré localement. Aucun paiement n'a été effectué : le parcours de commande est désactivé.`,
+            });
+            setTimeout(() => setToastNotif(null), 6000);
+          }}
+        />
+      </Suspense>
 
       <CreatePriceAlertModal
         isOpen={isCreateAlertOpen}
@@ -985,6 +1221,7 @@ export default function App() {
         vehicle={alertTargetVehicle}
         searchFilter={filters}
         currency={currency}
+        accountEmail={authSession?.user?.email ?? null}
         onAlertCreated={(newAlert) => {
           setAlerts((prev) => [newAlert, ...prev]);
         }}
@@ -992,7 +1229,12 @@ export default function App() {
 
       <PriceAlertsManagerModal
         isOpen={isAlertsManagerOpen}
-        onClose={() => setIsAlertsManagerOpen(false)}
+        onClose={() => {
+          setIsAlertsManagerOpen(false);
+          if ((window.location.hash || '').toLowerCase() === '#/alertes') {
+            window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
+          }
+        }}
         alerts={alerts}
         notifications={notifications}
         vehicles={vehicles}
@@ -1009,19 +1251,21 @@ export default function App() {
         }}
         onSimulatePriceDrop={handleSimulatePriceDrop}
         onSimulateNewVehicleMatch={handleSimulateNewVehicleMatch}
+        isAdmin={role === 'admin'}
       />
 
-      <LiveChatDrawer
-        isOpen={isChatOpen}
-        onClose={() => setIsChatOpen(false)}
-        conversations={conversations}
-        activeConversationId={activeConversationId}
-        setActiveConversationId={setActiveConversationId}
-        currency={currency}
-        onSendMessage={handleSendMessage}
-      />
+      {canUseChat && (
+        <LiveChatDrawer
+          isOpen={isChatOpen}
+          onClose={() => setIsChatOpen(false)}
+          conversations={conversations}
+          activeConversationId={activeConversationId}
+          setActiveConversationId={setActiveConversationId}
+          currency={currency}
+          onSendMessage={handleSendMessage}
+        />
+      )}
 
-      {/* Nouvelle instance à chaque ouverture : aucun champ ne peut survivre. */}
       <CreateListingModal
         key={isCreateListingOpen ? 'listing-ouverte' : 'listing-fermee'}
         isOpen={isCreateListingOpen}
@@ -1042,11 +1286,13 @@ export default function App() {
         onStartChatWithSeller={handleStartChatWithSeller}
       />
 
-      <LoanCalculatorModal
-        isOpen={isLoanCalculatorOpen}
-        onClose={() => setIsLoanCalculatorOpen(false)}
-        currency={currency}
-      />
+      <Suspense fallback={<div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center"><p className="text-slate-400 text-xs">Chargement…</p></div>}>
+        <LazyLoanCalculatorModal
+          isOpen={isLoanCalculatorOpen}
+          onClose={() => setIsLoanCalculatorOpen(false)}
+          currency={currency}
+        />
+      </Suspense>
 
       <AIChatbotDrawer
         isOpen={isAIChatbotOpen}
@@ -1118,6 +1364,11 @@ export default function App() {
         onTriggerManualSync={handleTriggerManualSync}
         isSyncingRemote={isSyncingRemote}
         onRemoteFavorites={handleRemoteFavorites}
+        isAdmin={role === 'admin'}
+        onOpenDashboard={() => {
+          setIsAccountOpen(false);
+          setViewMode('dashboard');
+        }}
       />
     </div>
   );

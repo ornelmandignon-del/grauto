@@ -4,6 +4,9 @@ import { X, Send, Smile, DollarSign, CheckCheck, ShieldCheck, ArrowLeft } from '
 import { ChatConversation, ChatMessage, Currency } from '../types';
 import { formatPrice } from '../utils/formatters';
 
+/** Émoticônes proposées dans la barre de saisie. */
+const EMOJIS = ['😀', '😊', '👍', '🙏', '🚗', '🔥', '✅', '❌', '💰', '📸', '🕒', '👋'];
+
 interface LiveChatDrawerProps {
   isOpen: boolean;
   onClose: () => void;
@@ -32,9 +35,6 @@ export const LiveChatDrawer: React.FC<LiveChatDrawerProps> = ({
   const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const messageInputRef = useRef<HTMLInputElement>(null);
-
-  /** Émoticônes proposées dans la barre de saisie. */
-  const EMOJIS = ['😀', '😊', '👍', '🙏', '🚗', '🔥', '✅', '❌', '💰', '📸', '🕒', '👋'];
 
   const insertEmoji = (emoji: string) => {
     setMessageText((prev) => (prev && !prev.endsWith(' ') ? `${prev} ${emoji}` : `${prev}${emoji}`));
@@ -113,7 +113,7 @@ export const LiveChatDrawer: React.FC<LiveChatDrawerProps> = ({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.2, ease: 'easeOut' }}
-          className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-2 sm:p-4 overflow-y-auto"
+          className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-md flex items-stretch sm:items-center justify-center p-0 sm:p-4 [@media(max-height:480px)]:p-0 overflow-hidden sm:overflow-y-auto"
           onClick={onClose}
         >
           <motion.div
@@ -121,18 +121,22 @@ export const LiveChatDrawer: React.FC<LiveChatDrawerProps> = ({
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.95, y: 16 }}
             transition={{ type: 'spring', damping: 26, stiffness: 320 }}
-            className="bg-white rounded-3xl shadow-2xl w-full max-w-5xl h-[88vh] flex overflow-hidden my-auto"
+            className="bg-white sm:rounded-3xl shadow-2xl w-full max-w-5xl h-full sm:h-[88vh] [@media(max-height:480px)]:h-full [@media(max-height:480px)]:rounded-none flex overflow-hidden my-auto"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Left Sidebar: Conversations List */}
-            <div className={`${showChatOnMobile ? 'hidden md:flex' : 'flex'} w-full md:w-80 flex-col bg-slate-50`}>
+            <div className={`${showChatOnMobile ? 'hidden md:flex' : 'flex'} w-full md:w-72 lg:w-80 shrink-0 flex-col bg-slate-50`}>
               {/* Sidebar Header */}
               <div className="p-4 flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse"></span>
                   <h2 className="font-extrabold text-slate-900 text-base">Messagerie</h2>
                 </div>
-                <button onClick={onClose} className="p-1.5 md:hidden text-slate-500 hover:text-slate-800">
+                <button
+                  onClick={onClose}
+                  aria-label="Fermer la messagerie"
+                  className="p-1.5 md:hidden text-slate-500 hover:text-slate-800"
+                >
                   <X className="w-5 h-5" />
                 </button>
               </div>
@@ -188,11 +192,11 @@ export const LiveChatDrawer: React.FC<LiveChatDrawerProps> = ({
             {activeConv ? (
               <div className={`${showChatOnMobile ? 'flex' : 'hidden md:flex'} flex-1 flex-col bg-white min-w-0`}>
                 {/* Chat Header */}
-                <div className="p-4 flex items-center justify-between gap-4 bg-slate-50/50">
-                  <div className="flex items-center gap-3 min-w-0">
+                <div className="shrink-0 p-3 sm:p-4 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4 bg-slate-50/50 border-b border-slate-100 [@media(max-height:480px)]:flex-row [@media(max-height:480px)]:items-center [@media(max-height:480px)]:justify-between [@media(max-height:480px)]:gap-3 [@media(max-height:480px)]:p-2.5">
+                  <div className="flex items-center gap-3 min-w-0 sm:flex-1">
                     <button
                       onClick={() => setShowChatOnMobile(false)}
-                      className="md:hidden p-1.5 -ml-1 text-slate-500 hover:text-slate-900 rounded-lg hover:bg-slate-100"
+                      className="md:hidden p-1.5 -ml-1 shrink-0 text-slate-500 hover:text-slate-900 rounded-lg hover:bg-slate-100"
                       aria-label="Retour aux conversations"
                     >
                       <ArrowLeft className="w-5 h-5" />
@@ -200,32 +204,40 @@ export const LiveChatDrawer: React.FC<LiveChatDrawerProps> = ({
                     <img
                       src={activeConv.sellerAvatar}
                       alt={activeConv.sellerName}
-                      className="w-10 h-10 rounded-xl object-cover ring-1 ring-slate-200"
+                      className="w-9 h-9 sm:w-10 sm:h-10 shrink-0 rounded-xl object-cover ring-1 ring-slate-200"
                     />
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5">
                         <h3 className="font-extrabold text-sm text-slate-900 truncate">{activeConv.sellerName}</h3>
-                        <ShieldCheck className="w-4 h-4 text-slate-400" />
+                        <ShieldCheck className="w-4 h-4 shrink-0 text-slate-400" />
                       </div>
                       <p className="text-xs text-slate-500 truncate">
                         Annonce : <span className="font-semibold text-slate-800">{activeConv.vehicleTitle}</span> (
                         {formatPrice(activeConv.vehiclePrice, currency)})
                       </p>
                     </div>
+                    <button
+                      onClick={onClose}
+                      className="sm:hidden p-2 shrink-0 text-slate-500 hover:text-slate-800 rounded-xl hover:bg-slate-100"
+                      aria-label="Fermer la messagerie"
+                    >
+                      <X className="w-5 h-5" />
+                    </button>
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 shrink-0">
                     <button
                       onClick={() => setOfferInputOpen(!offerInputOpen)}
-                      className="bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs px-3 py-1.5 rounded-xl shadow flex items-center gap-1 transition"
+                      className="flex-1 sm:flex-initial whitespace-nowrap bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs px-3 py-2 sm:py-1.5 rounded-xl shadow flex items-center justify-center gap-1 transition"
                     >
-                      <DollarSign className="w-3.5 h-3.5" />
+                      <DollarSign className="w-3.5 h-3.5 shrink-0" />
                       Proposer un prix
                     </button>
 
                     <button
                       onClick={onClose}
-                      className="p-2 text-slate-500 hover:text-slate-800 rounded-xl hover:bg-slate-100"
+                      className="hidden sm:flex p-2 shrink-0 text-slate-500 hover:text-slate-800 rounded-xl hover:bg-slate-100"
+                      aria-label="Fermer la messagerie"
                     >
                       <X className="w-5 h-5" />
                     </button>
@@ -234,25 +246,25 @@ export const LiveChatDrawer: React.FC<LiveChatDrawerProps> = ({
 
                 {/* Offer Input Box Dropdown */}
                 {offerInputOpen && (
-                  <div className="bg-amber-50 p-4 flex flex-wrap items-center justify-between gap-3 animate-in slide-in-from-top duration-150">
-                    <div>
+                  <div className="shrink-0 bg-amber-50 p-4 [@media(max-height:480px)]:p-2.5 flex flex-wrap items-center justify-between gap-3 animate-in slide-in-from-top duration-150">
+                    <div className="[@media(max-height:480px)]:hidden">
                       <h4 className="text-xs font-bold text-amber-900">Faire une offre d'achat fermée</h4>
                       <p className="text-[11px] text-amber-700">
                         Prix de l'annonce : {formatPrice(activeConv.vehiclePrice, currency)}
                       </p>
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex w-full sm:w-auto items-center gap-2">
                       <input
                         type="number"
                         value={offerValue || ''}
                         onChange={(e) => setOfferValue(Number(e.target.value))}
                         placeholder="Votre offre (€)"
-                        className="w-32 px-3 py-1.5 bg-white rounded-xl text-xs font-bold text-slate-900 outline-none"
+                        className="flex-1 sm:flex-initial min-w-0 w-full sm:w-32 px-3 py-2 sm:py-1.5 bg-white rounded-xl text-xs font-bold text-slate-900 outline-none"
                       />
                       <button
                         onClick={handleSend}
-                        className="bg-amber-600 text-white text-xs font-bold px-4 py-1.5 rounded-xl shadow"
+                        className="shrink-0 whitespace-nowrap bg-amber-600 text-white text-xs font-bold px-4 py-2 sm:py-1.5 rounded-xl shadow"
                       >
                         Envoyer l'offre
                       </button>
@@ -261,7 +273,7 @@ export const LiveChatDrawer: React.FC<LiveChatDrawerProps> = ({
                 )}
 
                 {/* Messages Stream */}
-                <div className="flex-1 overflow-y-auto p-4 space-y-4 bg-slate-50/30">
+                <div className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-4 space-y-4 bg-slate-50/30">
                   {messages.map((msg) => {
                     // Mes messages : tout ce qui ne vient pas du vendeur de cette annonce.
                     const isMe = msg.senderId !== activeConv.sellerId;
@@ -269,7 +281,7 @@ export const LiveChatDrawer: React.FC<LiveChatDrawerProps> = ({
                       <div key={msg.id} className={`flex gap-2.5 ${isMe ? 'flex-row-reverse' : 'flex-row'}`}>
                         <img src={msg.senderAvatar} alt="" className="w-8 h-8 rounded-full object-cover mt-1" />
 
-                        <div className={`max-w-[75%] space-y-1 ${isMe ? 'items-end' : 'items-start'}`}>
+                        <div className={`max-w-[78%] sm:max-w-[75%] min-w-0 space-y-1 ${isMe ? 'items-end' : 'items-start'}`}>
                           {/* Price Offer Card inside message if present */}
                           {msg.priceOffer && (
                             <div className="bg-gradient-to-r from-amber-500 to-orange-500 text-white p-3 rounded-2xl shadow-md text-xs space-y-1 mb-1">
@@ -280,16 +292,18 @@ export const LiveChatDrawer: React.FC<LiveChatDrawerProps> = ({
                             </div>
                           )}
 
-                          {/* Main Message Bubble */}
-                          <div
-                            className={`p-3.5 rounded-2xl text-xs leading-relaxed ${
-                              isMe
-                                ? 'bg-slate-900 text-white rounded-tr-none shadow-md shadow-slate-900/10'
-                                : 'bg-white text-slate-800 rounded-tl-none shadow-sm'
-                            }`}
-                          >
-                            {msg.text}
-                          </div>
+                          {/* Main Message Bubble (absente si le message n'est qu'une offre) */}
+                          {msg.text && (
+                            <div
+                              className={`p-3.5 rounded-2xl text-xs leading-relaxed break-words [overflow-wrap:anywhere] ${
+                                isMe
+                                  ? 'bg-slate-900 text-white rounded-tr-none shadow-md shadow-slate-900/10'
+                                  : 'bg-white text-slate-800 rounded-tl-none shadow-sm'
+                              }`}
+                            >
+                              {msg.text}
+                            </div>
+                          )}
 
                           {/* Timestamp & Status */}
                           <div
@@ -308,7 +322,7 @@ export const LiveChatDrawer: React.FC<LiveChatDrawerProps> = ({
                 </div>
 
                 {/* Input Message Footer */}
-                <form onSubmit={handleSend} className="p-3 bg-white flex items-center gap-2">
+                <form onSubmit={handleSend} className="shrink-0 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:pb-3 [@media(max-height:480px)]:py-2 bg-white flex items-center gap-2 border-t border-slate-100">
                   <div className="relative shrink-0">
                     <button
                       type="button"
@@ -355,7 +369,7 @@ export const LiveChatDrawer: React.FC<LiveChatDrawerProps> = ({
                 </form>
               </div>
             ) : (
-              <div className="flex-1 flex items-center justify-center text-slate-400 text-xs">
+              <div className="hidden md:flex flex-1 items-center justify-center text-slate-400 text-xs">
                 Sélectionnez une conversation
               </div>
             )}

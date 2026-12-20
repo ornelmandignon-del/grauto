@@ -1,0 +1,77 @@
+/**
+ * PWA GRAUTOMOBILE : enregistrement du service worker et invitation d'installation
+ * (Android / Chrome via l'événement « beforeinstallprompt »).
+ */
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
+}
+
+let deferredPrompt: BeforeInstallPromptEvent | null = null;
+let started = false;
+const listeners = new Set<() => void>();
+
+function notify() {
+  listeners.forEach((listener) => listener());
+}
+
+export function isPwaStandalone(): boolean {
+  if (typeof window === 'undefined') return false;
+  return (
+    window.matchMedia('(display-mode: standalone)').matches ||
+    (window.navigator as { standalone?: boolean }).standalone === true
+  );
+}
+
+/** L'installation est proposable tout de suite par le navigateur. */
+export function canInstallPwa(): boolean {
+  return deferredPrompt !== null;
+}
+
+/** Déclenche la boîte de dialogue d'installation native si elle est disponible. */
+export async function promptPwaInstall(): Promise<boolean> {
+  if (!deferredPrompt) return false;
+  const event = deferredPrompt;
+  deferredPrompt = null;
+  notify();
+  try {
+    await event.prompt();
+    const choice = await event.userChoice;
+    return choice.outcome === 'accepted';
+  } catch {
+    return false;
+  }
+}
+
+/** S'abonner aux changements de disponibilité de l'installation. */
+export function subscribePwaInstall(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+/** À appeler une seule fois au démarrage de l'application. */
+export function setupPwa(): void {
+  if (started || typeof window === 'undefined') return;
+  started = true;
+
+  window.addEventListener('beforeinstallprompt', (event) => {
+    // Empêche la mini-infobar du navigateur : on affiche notre propre bouton.
+    event.preventDefault();
+    deferredPrompt = event as BeforeInstallPromptEvent;
+    notify();
+  });
+
+  window.addEventListener('appinstalled', () => {
+    deferredPrompt = null;
+    notify();
+  });
+
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('/sw.js').catch((error) => {
+        console.warn('Service worker non enregistré :', error);
+      });
+    });
+  }
+}

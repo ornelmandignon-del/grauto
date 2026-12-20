@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Zap, Gauge, Fuel, Star } from 'lucide-react';
+import { Heart, ArrowRight } from 'lucide-react';
 import { Vehicle, Currency } from '../types';
 import { formatPrice } from '../utils/formatters';
 
@@ -8,9 +8,17 @@ interface HeroSliderProps {
   vehicles: Vehicle[];
   currency: Currency;
   onSelectVehicle: (vehicle: Vehicle) => void;
+  favoritesSet?: Set<string>;
+  onToggleFavorite?: (id: string, e?: React.MouseEvent) => void;
 }
 
-export const HeroSlider: React.FC<HeroSliderProps> = ({ vehicles, currency, onSelectVehicle }) => {
+export const HeroSlider: React.FC<HeroSliderProps> = ({
+  vehicles,
+  currency,
+  onSelectVehicle,
+  favoritesSet,
+  onToggleFavorite,
+}) => {
   // Filter ONLY vehicles posted by admin
   const adminVehicles = vehicles.filter(
     (v) =>
@@ -41,140 +49,127 @@ export const HeroSlider: React.FC<HeroSliderProps> = ({ vehicles, currency, onSe
       ? current.images
       : ['https://images.unsplash.com/photo-1552519507-da3b142c6e3d?auto=format&fit=crop&w=1200&q=80'];
 
+  const isFavorite = favoritesSet?.has(current.id) ?? false;
+
+  const specs = [
+    current.specs?.year,
+    `${(current.specs?.mileage ?? 0).toLocaleString('fr-FR')} km`,
+    current.specs?.fuel,
+  ].filter(Boolean);
+
   return (
     <motion.div
       initial={{ opacity: 0, y: 30 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.9, ease: [0.22, 1, 0.36, 1] }}
-      className="relative bg-slate-900 text-white overflow-hidden w-full mb-8"
+      className="relative w-full md:mb-8"
     >
-      {/* Background Image Container with Gradient Overlay */}
-      <AnimatePresence mode="wait">
-        <motion.div
-          key={current.id + '-bg'}
-          initial={{ opacity: 0, scale: 1.15 }}
-          animate={{ opacity: 1, scale: 1.05 }}
-          exit={{ opacity: 0, scale: 1 }}
-          transition={{ duration: 1.2, ease: [0.25, 1, 0.5, 1] }}
-          className="absolute inset-0 z-0"
-        >
-          <img
-            src={currentImages[0]}
-            alt={current.title}
-            className="w-full h-full object-cover object-center filter brightness-75"
-            referrerPolicy="no-referrer"
-          />
-          <div className="absolute inset-0 bg-black/70"></div>
-          <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/40 to-transparent"></div>
-        </motion.div>
-      </AnimatePresence>
-
-      {/* Content Inner Container */}
-      <div className="relative z-10 max-w-7xl mx-auto px-5 sm:px-10 py-8 sm:py-12 grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-8 items-center min-h-[290px] sm:min-h-[350px] lg:min-h-[380px]">
-        <div className="lg:col-span-8 space-y-3.5">
-          {/* Title with Smooth Progressive Fade-In Animation */}
-          <motion.h1
-            initial={{ opacity: 0, y: 25 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.9, delay: 0.15, ease: [0.16, 1, 0.3, 1] }}
-            className="text-lg sm:text-2xl lg:text-3xl font-medium text-white tracking-tight leading-tight drop-shadow-md max-w-[68%] sm:max-w-xl lg:max-w-[50%]"
-          >
-            {current.title}
-          </motion.h1>
-
-          {/* Specs Highlights */}
+      <div className="relative mx-3.5 my-1 overflow-hidden rounded-[26px] bg-slate-900 text-white shadow-[0_18px_40px_rgba(15,23,42,0.22)] md:mx-0 md:my-0 md:rounded-none md:shadow-none">
+        {/* Image de fond + overlay adapté mobile / desktop */}
+        <AnimatePresence mode="wait">
           <motion.div
-            initial={{ opacity: 0, y: 30 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.85, delay: 0.55, ease: [0.22, 1, 0.36, 1] }}
-            className="flex flex-wrap items-center gap-x-3 gap-y-1.5 py-1 text-xs sm:text-sm font-normal text-white"
+            key={current.id + '-bg'}
+            initial={{ opacity: 0, scale: 1.15 }}
+            animate={{ opacity: 1, scale: 1.05 }}
+            exit={{ opacity: 0, scale: 1 }}
+            transition={{ duration: 1.2, ease: [0.25, 1, 0.5, 1] }}
+            className="absolute inset-0 z-0"
           >
-            <div className="flex items-center gap-1.5 text-white">
-              <Zap className="w-4 h-4 text-white" />
-              <span>{current.specs.powerHP} ch</span>
-            </div>
-            <span className="text-white/60 font-light">•</span>
-            <div className="flex items-center gap-1.5 text-white">
-              <Gauge className="w-4 h-4 text-white" />
-              <span>{(current.specs?.mileage ?? 0).toLocaleString()} km</span>
-            </div>
-            <span className="text-white/60 font-light">•</span>
-            <div className="flex items-center gap-1.5 text-white">
-              <Fuel className="w-4 h-4 text-white" />
-              <span>{current.specs.fuel}</span>
-            </div>
-            <span className="hidden sm:inline text-white/60 font-light">•</span>
-            <div className="hidden sm:flex items-center text-white/90 font-light">
-              <span>{current.specs.transmission}</span>
-            </div>
+            <img
+              src={currentImages[0]}
+              alt={current.title}
+              className="h-full w-full object-cover object-[55%_58%] brightness-[0.78] md:object-[56%_60%] md:brightness-[0.96]"
+              referrerPolicy="no-referrer"
+            />
+            {/* Mobile : assombrissement du bas vers le haut */}
+            <div
+              className="absolute inset-0 md:hidden"
+              style={{
+                background:
+                  'linear-gradient(to top, rgba(2,6,23,.94) 0%, rgba(2,6,23,.72) 28%, rgba(2,6,23,.34) 58%, rgba(2,6,23,.06) 82%, rgba(2,6,23,0) 100%)',
+              }}
+            />
+            {/* Desktop : moitié gauche sombre, fondu vers la droite pour laisser voir la voiture */}
+            <div
+              className="absolute inset-0 hidden md:block"
+              style={{
+                background:
+                  'linear-gradient(90deg, rgba(2,6,23,.95) 0%, rgba(2,6,23,.90) 30%, rgba(2,6,23,.72) 43%, rgba(2,6,23,.42) 52%, rgba(2,6,23,.12) 63%, rgba(2,6,23,0) 73%)',
+              }}
+            />
           </motion.div>
+        </AnimatePresence>
 
-          {/* Price & Action CTA with Delays */}
-          <motion.div
-            initial={{ opacity: 0, y: 30 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.85, delay: 0.85, ease: [0.22, 1, 0.36, 1] }}
-            className="flex flex-wrap items-center gap-3 pt-1"
-          >
-            <div className="flex items-baseline gap-2.5 pt-1">
-              <span className="text-2xl sm:text-3xl font-semibold text-white tracking-tight drop-shadow-lg">
-                {formatPrice(current.price, currency)}
-              </span>
-              {current.originalPrice && (
-                <span className="text-base sm:text-lg line-through text-zinc-400 font-light">
-                  {formatPrice(current.originalPrice, currency)}
-                </span>
-              )}
-            </div>
-
-            <div className="flex items-center gap-2.5">
-              <button
-                onClick={() => onSelectVehicle(current)}
-                className="bg-black hover:bg-zinc-900 text-white font-medium text-xs sm:text-sm px-5 py-2.5 rounded-xl shadow-md flex items-center gap-2 transition-all hover:scale-102 active:scale-98"
-              >
-                <span>Découvrir le véhicule</span>
-              </button>
-            </div>
-          </motion.div>
+        {/* Barre supérieure : badge + favori (mobile), favori seul (desktop) */}
+        <div className="absolute top-3.5 left-4 right-4 z-20 flex items-center justify-between md:top-[22px] md:left-auto md:right-8 md:justify-end">
+          <span className="flex items-center gap-1.5 rounded-full bg-white/95 px-2.5 py-1.5 text-[10.5px] font-bold text-slate-900 backdrop-blur md:hidden">
+            <span className="h-1.5 w-1.5 rounded-full bg-blue-600" />
+            À la une
+          </span>
+          {onToggleFavorite && (
+            <button
+              type="button"
+              onClick={(e) => onToggleFavorite(current.id, e)}
+              aria-label={isFavorite ? 'Retirer des favoris' : 'Ajouter aux favoris'}
+              className="flex h-9 w-9 items-center justify-center rounded-full bg-slate-900/40 text-white backdrop-blur transition active:scale-95"
+            >
+              <Heart
+                className={`h-[17px] w-[17px] ${isFavorite ? 'fill-rose-500 text-rose-500' : ''}`}
+                strokeWidth={2}
+              />
+            </button>
+          )}
         </div>
 
-        {/* Thumbnail Preview Side Box with Delay */}
-        <motion.div
-          initial={{ opacity: 0, x: 40 }}
-          animate={{ opacity: 1, x: 0 }}
-          transition={{ duration: 0.85, delay: 1.1, ease: [0.22, 1, 0.36, 1] }}
-          className="hidden lg:block lg:col-span-4"
-        >
-          <div className="bg-black/80 backdrop-blur-xl rounded-2xl p-4 space-y-3 shadow-xl">
-            <h3 className="text-[10px] font-medium text-zinc-400 uppercase tracking-wider">Détails du vendeur</h3>
-            <div className="flex items-center gap-3">
-              <img
-                src={current.seller.avatar}
-                alt={current.seller.name}
-                className="w-11 h-11 rounded-xl object-cover ring-1 ring-white/20"
-                referrerPolicy="no-referrer"
+        {/* Points de navigation (mobile) */}
+        {featured.length > 1 && (
+          <div className="absolute top-[58px] right-4 z-20 flex gap-1.5 md:hidden">
+            {featured.map((v, idx) => (
+              <button
+                key={v.id}
+                type="button"
+                aria-label={`Voir l'annonce ${idx + 1}`}
+                onClick={() => setCurrentIndex(idx)}
+                className={`h-1.5 rounded-full transition-all ${
+                  idx === currentIndex ? 'w-[18px] bg-white' : 'w-1.5 bg-white/40'
+                }`}
               />
-              <div>
-                <h4 className="font-medium text-sm text-white">{current.seller.name}</h4>
-                <p className="text-xs text-zinc-400 font-light">
-                  {current.seller.location.city}, {current.seller.location.region}
-                </p>
-                <div className="flex items-center gap-1 text-amber-400 text-xs font-normal mt-0.5">
-                  <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
-                  <span>
-                    {current.seller.rating} ({current.seller.reviewCount} avis)
-                  </span>
-                </div>
-              </div>
-            </div>
-            <button
-              onClick={() => onSelectVehicle(current)}
-              className="w-full bg-black hover:bg-zinc-900 text-white font-normal text-xs py-2 rounded-xl transition"
-            >
-              Contact direct & WhatsApp
-            </button>
+            ))}
           </div>
-        </motion.div>
+        )}
+
+        {/* Contenu */}
+        <div className="relative z-10 mx-auto flex min-h-[372px] max-w-[1280px] flex-col justify-end px-4 pb-[30px] pt-16 md:min-h-[460px] md:flex-row md:items-center md:justify-start md:px-10 md:py-[54px]">
+          <div className="w-full min-w-0 md:w-[52%] md:max-w-[600px]">
+            <h2 className="m-0 line-clamp-2 text-[21px] font-semibold leading-[1.15] tracking-[-0.03em] [text-shadow:0_2px_10px_rgba(0,0,0,0.35)] md:text-[32px] md:leading-[1.12] md:[text-shadow:0_2px_14px_rgba(0,0,0,0.45)]">
+              {current.title}
+            </h2>
+
+            <p className="mt-[11px] max-w-full overflow-hidden text-ellipsis whitespace-nowrap text-[11px] font-medium leading-[1.2] tracking-[0.01em] text-white/[0.86] md:mt-3.5 md:text-[13px] md:tracking-[0.015em]">
+              {specs.map((spec, idx) => (
+                <React.Fragment key={idx}>
+                  {idx > 0 && <span className="mx-[5px] text-white/45 md:mx-2">•</span>}
+                  {spec}
+                </React.Fragment>
+              ))}
+            </p>
+
+            <div className="mt-[14px] flex items-end justify-between gap-2.5 md:mt-[22px] md:items-center md:justify-start md:gap-5">
+              <span className="whitespace-nowrap text-[27px] font-bold leading-none tracking-[-0.04em] md:text-[31px]">
+                {formatPrice(current.price, currency)}
+              </span>
+              <button
+                type="button"
+                onClick={() => onSelectVehicle(current)}
+                className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[14px] bg-white px-3.5 py-2.5 text-xs font-bold text-slate-900 shadow-[0_10px_24px_rgba(0,0,0,0.25)] transition active:scale-95 md:rounded-xl md:px-5 md:py-[11px] md:text-[13px]"
+              >
+                <span className="md:hidden">Voir l'annonce</span>
+                <span className="hidden md:inline">Découvrir le véhicule</span>
+                <ArrowRight className="h-3.5 w-3.5 md:h-[15px] md:w-[15px]" strokeWidth={2.4} />
+              </button>
+            </div>
+          </div>
+        </div>
       </div>
     </motion.div>
   );

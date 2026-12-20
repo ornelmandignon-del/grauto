@@ -198,8 +198,22 @@ export interface NotificationItem {
   link?: string;
 }
 
+export interface AlertEmailEvent {
+  type: 'price_drop' | 'new_search_match';
+  vehicleId: string;
+  vehicleTitle: string;
+  vehicleUrl: string;
+  oldPrice?: number;
+  newPrice?: number;
+  targetPrice?: number;
+  searchTitle?: string;
+  occurredAt: string;
+}
+
 export interface PriceAlert {
   id: string;
+  /** Propriétaire : `user:<id>` (compte connecté) ou `device:<id>` (appareil). */
+  ownerId?: string;
   type: 'vehicle_price_drop' | 'saved_search';
   vehicleId?: string;
   vehicleTitle?: string;
@@ -214,10 +228,16 @@ export interface PriceAlert {
   createdAt: string;
   active: boolean;
   lastTriggeredAt?: string;
+  /** Événements en attente pour le résumé e-mail quotidien ou hebdomadaire. */
+  pendingEmailEvents?: AlertEmailEvent[];
+  /** Date d'envoi prévue du résumé e-mail (fréquences daily/weekly). */
+  emailDigestDueAt?: string;
 }
 
 export interface AlertNotification {
   id: string;
+  /** Propriétaire de l'alerte à l'origine de la notification. */
+  ownerId?: string;
   alertId: string;
   type: 'price_drop' | 'new_search_match';
   title: string;

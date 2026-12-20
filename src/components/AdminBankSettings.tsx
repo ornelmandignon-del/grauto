@@ -22,7 +22,9 @@ import {
   EMPTY_BANK_DETAILS,
   getAdminBankDetails,
   saveAdminBankDetails,
+  loadAdminBankDetailsFromServer,
   getAll4xOrders,
+  load4xOrdersFromServer,
   update4xOrderStatus,
   update4xOrderFields,
   Order4x,
@@ -47,8 +49,32 @@ export const AdminBankSettings: React.FC<AdminBankSettingsProps> = ({ currency =
   const [emailSuccess, setEmailSuccess] = useState(false);
 
   useEffect(() => {
-    setBankDetails(getAdminBankDetails());
+    let cancelled = false;
+    const localBankDetails = getAdminBankDetails();
+    setBankDetails(localBankDetails);
     setOrders(getAll4xOrders());
+
+    loadAdminBankDetailsFromServer()
+      .then((remote) => {
+        if (cancelled) return;
+        if (remote) {
+          setBankDetails(remote);
+        } else if (localBankDetails.accountHolder || localBankDetails.iban) {
+          // Première utilisation du serveur : on y envoie les coordonnées déjà saisies localement.
+          saveAdminBankDetails(localBankDetails);
+        }
+      })
+      .catch(() => {});
+
+    load4xOrdersFromServer()
+      .then((remote) => {
+        if (!cancelled && remote) setOrders(remote);
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const handleSaveDetails = (e: React.FormEvent) => {

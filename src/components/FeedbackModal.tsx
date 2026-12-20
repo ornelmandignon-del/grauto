@@ -2,6 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { X, Star, MessageSquareHeart, Send, CheckCircle2 } from 'lucide-react';
 import { Role, UserFeedback } from '../types';
+import { submitFeedback } from '../services/clientState';
+import { ModalActions } from './ModalActions';
 
 interface FeedbackModalProps {
   isOpen: boolean;
@@ -73,7 +75,7 @@ export const FeedbackModal: React.FC<FeedbackModalProps> = ({
       createdAt: new Date().toISOString(),
     };
 
-    // Store in localStorage
+    // Store in localStorage (cache local) et côté serveur
     try {
       const stored = localStorage.getItem('grauto_user_feedbacks');
       const list: UserFeedback[] = stored ? JSON.parse(stored) : [];
@@ -82,6 +84,7 @@ export const FeedbackModal: React.FC<FeedbackModalProps> = ({
     } catch {
       // Ignore storage errors
     }
+    void submitFeedback(newFeedback).catch(() => {});
 
     setTimeout(() => {
       setIsSubmitting(false);
@@ -218,30 +221,26 @@ export const FeedbackModal: React.FC<FeedbackModalProps> = ({
                 </div>
 
                 {/* Action Buttons */}
-                <div className="flex items-center justify-end gap-2.5 pt-2">
-                  <button
-                    type="button"
-                    onClick={onClose}
-                    className="px-4 py-2 text-xs font-medium text-slate-600 hover:text-slate-800 hover:bg-slate-100 rounded-xl transition"
-                  >
-                    Annuler
-                  </button>
-                  <button
-                    id="submit-feedback-btn"
-                    type="submit"
-                    disabled={isSubmitting || rating === 0}
-                    className="flex items-center gap-1.5 px-5 py-2 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl transition shadow-xs active:scale-98"
-                  >
-                    {isSubmitting ? (
-                      <span>Envoi en cours...</span>
-                    ) : (
-                      <>
-                        <Send className="w-3.5 h-3.5" />
-                        <span>Envoyer mon avis</span>
-                      </>
-                    )}
-                  </button>
-                </div>
+                <ModalActions
+                  className="pt-2"
+                  actions={[
+                    {
+                      key: 'cancel',
+                      label: 'Annuler',
+                      onClick: onClose,
+                      variant: 'ghost',
+                    },
+                    {
+                      key: 'submit',
+                      label: isSubmitting ? 'Envoi en cours...' : 'Envoyer mon avis',
+                      type: 'submit',
+                      variant: 'primary',
+                      icon: <Send className="h-3.5 w-3.5" />,
+                      loading: isSubmitting,
+                      disabled: rating === 0,
+                    },
+                  ]}
+                />
               </form>
             ) : (
               /* Success State */

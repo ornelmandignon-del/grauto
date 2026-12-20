@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Bell, X, Mail, CheckCircle, Filter, TrendingDown, Info } from 'lucide-react';
 import { Vehicle, VehicleFilter, PriceAlert, Currency } from '../types';
 import { formatPrice } from '../utils/formatters';
+import { getDeviceHeaders } from '../services/clientState';
 
 interface CreatePriceAlertModalProps {
   isOpen: boolean;
@@ -10,6 +11,8 @@ interface CreatePriceAlertModalProps {
   vehicle?: Vehicle | null;
   searchFilter?: VehicleFilter | null;
   currency: Currency;
+  /** Adresse du compte connecté : préremplie dans le champ e-mail. */
+  accountEmail?: string | null;
   onAlertCreated: (alert: PriceAlert) => void;
 }
 
@@ -19,6 +22,7 @@ export const CreatePriceAlertModal: React.FC<CreatePriceAlertModalProps> = ({
   vehicle,
   searchFilter,
   currency,
+  accountEmail,
   onAlertCreated,
 }) => {
   const mode = vehicle ? 'vehicle_price_drop' : 'saved_search';
@@ -30,12 +34,17 @@ export const CreatePriceAlertModal: React.FC<CreatePriceAlertModalProps> = ({
       ? `Alerte ${searchFilter.brand} ${searchFilter.category && searchFilter.category !== 'All' ? searchFilter.category : ''}`
       : 'Ma recherche personnalisée',
   );
-  const [email, setEmail] = useState<string>('user@grautomobile.fr');
+  const [email, setEmail] = useState<string>(accountEmail || '');
   const [frequency, setFrequency] = useState<'instant' | 'daily' | 'weekly'>('instant');
   const [notifyMethod, setNotifyMethod] = useState<'email' | 'app' | 'both'>('both');
   const [submitting, setSubmitting] = useState(false);
   const [success, setSuccess] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Préremplit l'adresse du compte connecté à l'ouverture, sans valeur fictive.
+  useEffect(() => {
+    if (isOpen) setEmail(accountEmail || '');
+  }, [isOpen, accountEmail]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -59,7 +68,7 @@ export const CreatePriceAlertModal: React.FC<CreatePriceAlertModalProps> = ({
 
       const res = await fetch('/api/alerts', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...getDeviceHeaders() },
         body: JSON.stringify(payload),
       });
 
@@ -131,8 +140,18 @@ export const CreatePriceAlertModal: React.FC<CreatePriceAlertModalProps> = ({
                 <CheckCircle className="w-16 h-16 text-slate-400 mx-auto animate-bounce" />
                 <h3 className="text-xl font-extrabold text-slate-900">Alerte activée avec succès !</h3>
                 <p className="text-sm text-slate-500">
-                  Vous recevrez une notification immédiate par e-mail et sur la plateforme dès qu'une opportunité se
-                  présente.
+                  {(() => {
+                    const emailWhen =
+                      frequency === 'daily'
+                        ? 'par e-mail dans un résumé quotidien à 18h'
+                        : frequency === 'weekly'
+                          ? 'par e-mail dans un résumé hebdomadaire le lundi'
+                          : "par e-mail dès qu'une opportunité se présente";
+                    if (notifyMethod === 'email') return `Vous recevrez les alertes ${emailWhen}.`;
+                    if (notifyMethod === 'app')
+                      return "Vous recevrez une notification dans l'application dès qu'une opportunité se présente.";
+                    return `Vous recevrez une notification dans l'application dès qu'une opportunité se présente, et les alertes ${emailWhen}.`;
+                  })()}
                 </p>
               </div>
             ) : (
@@ -251,7 +270,8 @@ export const CreatePriceAlertModal: React.FC<CreatePriceAlertModalProps> = ({
                   <div className="relative">
                     <Mail className="w-4 h-4 absolute left-3.5 top-3.5 text-slate-400" />
                     <input
-                      type="email required"
+                      type="email"
+                      required
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder="votre.email@exemple.com"
@@ -288,12 +308,21 @@ export const CreatePriceAlertModal: React.FC<CreatePriceAlertModalProps> = ({
                   </div>
                 </div>
 
+                {frequency !== 'instant' && notifyMethod !== 'app' && (
+                  <p className="text-[11px] text-slate-500">
+                    {frequency === 'daily'
+                      ? 'Les e-mails sont regroupés en un seul résumé envoyé chaque jour à 18h.'
+                      : 'Les e-mails sont regroupés en un seul résumé envoyé chaque lundi à 9h.'}
+                    {notifyMethod === 'both' && " Les notifications dans l'application restent immédiates."}
+                  </p>
+                )}
+
                 {/* Notification Channel */}
                 <div className="space-y-1.5">
                   <label className="text-xs font-bold text-slate-700 uppercase tracking-wider">
                     Canal de notification
                   </label>
-                  <div className="grid grid-cols-3 gap-2">
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                     {[
                       { id: 'both', label: 'E-mail & In-App' },
                       { id: 'email', label: 'E-mail seul' },

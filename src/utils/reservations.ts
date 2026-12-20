@@ -1,6 +1,12 @@
 import { Reservation } from '../types';
 import { COMPANY_DETAILS, isCompanyConfigured } from '../config/company';
 import { CHECKOUT_DISABLED_MESSAGE, CHECKOUT_ENABLED } from '../config/features';
+import {
+  fetchReservationsFromServer,
+  createReservationOnServer,
+  updateReservationOnServer,
+  deleteReservationOnServer,
+} from '../services/clientState';
 
 const RESERVATIONS_KEY = 'grautomobile_reservations_v1';
 
@@ -16,7 +22,7 @@ export function getAllReservations(): Reservation[] {
   return [];
 }
 
-export function saveReservation(reservation: Reservation): void {
+function persistReservationLocally(reservation: Reservation): void {
   try {
     const reservations = getAllReservations();
     // Prevent duplicates
@@ -28,6 +34,28 @@ export function saveReservation(reservation: Reservation): void {
   }
 }
 
+/** Mise à jour admin : cache local + serveur. */
+export function saveReservation(reservation: Reservation): void {
+  persistReservationLocally(reservation);
+  void updateReservationOnServer(reservation).catch(() => {});
+}
+
+/** Création côté client (assistant) : cache local + serveur. */
+export function createReservation(reservation: Reservation): void {
+  persistReservationLocally(reservation);
+  void createReservationOnServer(reservation).catch(() => {});
+}
+
+/** Charge les réservations depuis le serveur (admin) et met à jour le cache local. */
+export async function loadReservationsFromServer(): Promise<Reservation[] | null> {
+  const remote = await fetchReservationsFromServer();
+  if (!remote) return null;
+  try {
+    localStorage.setItem(RESERVATIONS_KEY, JSON.stringify(remote));
+  } catch {}
+  return remote;
+}
+
 export function deleteReservation(id: string): void {
   try {
     const reservations = getAllReservations();
@@ -36,6 +64,7 @@ export function deleteReservation(id: string): void {
   } catch (err) {
     console.error('Error deleting reservation:', err);
   }
+  void deleteReservationOnServer(id).catch(() => {});
 }
 
 export function generateDefaultDocuments(

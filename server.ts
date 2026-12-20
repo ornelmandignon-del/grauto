@@ -26,17 +26,50 @@ import {
   type AppDataIndex,
   type AppDataSnapshot
 } from './db/appData';
-import { mailConfigured, mailConfigurationIssue } from './mailer';
+import {
+  mailConfigured,
+  mailConfigurationIssue,
+  sendMail,
+  renderPriceDropAlertEmail,
+  renderSavedSearchAlertEmail,
+  renderAlertDigestEmail,
+  type RenderedEmail
+} from './mailer';
 import { INITIAL_VEHICLES } from './src/data/mockVehicles';
 import { INITIAL_CONVERSATIONS, INITIAL_MESSAGES } from './src/data/mockConversations';
-import { Vehicle, ChatConversation, ChatMessage, PriceAlert, AlertNotification, UserInterestRecord, SearchPreferenceEntry, SellerProfile } from './src/types';
+import { Vehicle, ChatConversation, ChatMessage, PriceAlert, AlertNotification, AlertEmailEvent, UserInterestRecord, SearchPreferenceEntry, SellerProfile } from './src/types';
 import { generateSitemapXml } from './src/utils/sitemapGenerator';
 import { estimateVehiclePrice } from './src/utils/priceEstimator';
+
+// Une connexion Neon perdue peut rejeter une promesse interne du pool ou émettre
+// une erreur WebSocket sans gestionnaire local. On la journalise sans arrêter
+// le serveur : les autres routes restent disponibles et la reconnexion se fera
+// à la requête suivante.
+function describeProcessError(error: unknown): string {
+  if (error instanceof Error) return error.stack || error.message;
+  if (typeof error === 'object' && error !== null) {
+    const record = error as { type?: unknown; message?: unknown };
+    if (typeof record.message === 'string' && record.message) return record.message;
+    if (typeof record.type === 'string') return `ErrorEvent(${record.type})`;
+  }
+  return String(error);
+}
+
+process.on('unhandledRejection', (reason) => {
+  console.error('[Process] Promesse rejetée non traitée (serveur maintenu) :', describeProcessError(reason));
+});
+
+process.on('uncaughtException', (error) => {
+  console.error('[Process] Exception non gérée (serveur maintenu) :', describeProcessError(error));
+});
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 // 0.0.0.0 par défaut (comportement inchangé) ; les tests forcent 127.0.0.1.
 const HOST = process.env.HOST || '0.0.0.0';
+// Adresse publique utilisée dans les liens des e-mails d'alerte.
+const PUBLIC_APP_URL =
+  (process.env.BETTER_AUTH_URL || '').trim().replace(/\/+$/, '') || `http://localhost:${PORT}`;
 
 // Sans fournisseur d'e-mail, une demande de réinitialisation ne peut pas
 // aboutir. Répondre 200 avec « vérifiez votre boîte » serait un mensonge : on
@@ -213,7 +246,7 @@ let alertsStore: PriceAlert[] = [
     vehicleImage: 'https://images.unsplash.com/photo-1614162692292-7ac56d7f7f1e?auto=format&fit=crop&w=1200&q=80',
     currentPrice: 249000,
     targetPrice: 245000,
-    email: 'user@grautomobile.fr',
+    email: '',
     frequency: 'instant',
     notifyMethod: 'both',
     createdAt: new Date(Date.now() - 7 * 86400000).toISOString(),
@@ -225,7 +258,7 @@ let alertsStore: PriceAlert[] = [
     type: 'saved_search',
     searchTitle: 'Coupé & Sport > 300 ch',
     searchCriteria: { category: 'Coupé', minPrice: 50000 },
-    email: 'user@grautomobile.fr',
+    email: '',
     frequency: 'instant',
     notifyMethod: 'both',
     createdAt: new Date(Date.now() - 14 * 86400000).toISOString(),
@@ -501,6 +534,12 @@ const SEED_USER_INTERESTS: Record<string, UserInterestRecord> = {
 
 let userInterestsStore: Record<string, UserInterestRecord> = { ...SEED_USER_INTERESTS };
 
+// Données auparavant stockées seulement dans le navigateur (localStorage) :
+// préférences, appareil, parcours 4x, réservations, avis, comportement et
+// baisses de prix. Une ligne par clé dans la collection `clientState`.
+type ClientStateRecord = { id: string } & Record<string, any>;
+let clientStateStore: Record<string, ClientStateRecord> = {};
+
 // ==================== PERSISTENCE (POSTGRES) ====================
 // Toutes les données d'exécution vivent dans PostgreSQL. `data/db.json` n'est
 // plus écrit : il sert une seule fois, au premier démarrage, de source d'import,
@@ -522,7 +561,8 @@ function appDataSnapshot(): AppDataSnapshot {
       subscribers: newsletterSubscribersStore,
       categories: categoriesStore,
       reports: reportsStore,
-      userInterests: Object.entries(userInterestsStore).map(([id, record]) => ({ ...record, id }))
+      userInterests: Object.entries(userInterestsStore).map(([id, record]) => ({ ...record, id })),
+      clientState: Object.values(clientStateStore)
     }
   };
 }
@@ -590,7 +630,8 @@ const APP_RECORD_COLLECTIONS = [
   'subscribers',
   'categories',
   'reports',
-  'userInterests'
+  'userInterests',
+  'clientState'
 ] as const;
 
 /**
@@ -624,6 +665,11 @@ function applyAppData(snapshot: AppDataSnapshot) {
   if (records.userInterests) {
     userInterestsStore = Object.fromEntries(
       records.userInterests.map(record => [record.id, record as unknown as UserInterestRecord])
+    );
+  }
+  if (records.clientState) {
+    clientStateStore = Object.fromEntries(
+      records.clientState.map(record => [record.id, record as unknown as ClientStateRecord])
     );
   }
 }
@@ -769,13 +815,169 @@ async function loadDatabase() {
 }
 
 // Helper to check and generate price drop notifications
+/** Canaux choisis pour une alerte : « email », « app » ou « both ». */
+function getAlertChannels(alert: PriceAlert): { inApp: boolean; email: boolean } {
+  const method =
+    alert.notifyMethod === 'email' || alert.notifyMethod === 'app' ? alert.notifyMethod : 'both';
+  return { inApp: method !== 'email', email: method !== 'app' };
+}
+
+function vehiclePublicUrl(vehicleId: string): string {
+  return `${PUBLIC_APP_URL}/#/vehicule/${encodeURIComponent(vehicleId)}`;
+}
+
+/** Lien vers la fenêtre de gestion des alertes (canal, fréquence, pause, suppression). */
+function alertsManagerUrl(): string {
+  return `${PUBLIC_APP_URL}/#/alertes`;
+}
+
+/** Envoie un e-mail d'alerte sans bloquer la requête ni faire tomber le serveur. */
+function sendAlertEmail(alert: PriceAlert, email: RenderedEmail): Promise<boolean> {
+  if (!mailConfigured) {
+    console.error(
+      `[Alertes] E-mail non envoyé pour l'alerte ${alert.id} : ${mailConfigurationIssue()}`
+    );
+    return Promise.resolve(false);
+  }
+  const to = (alert.email || '').trim();
+  if (!to) {
+    console.error(`[Alertes] E-mail non envoyé pour l'alerte ${alert.id} : adresse absente.`);
+    return Promise.resolve(false);
+  }
+  return sendMail({ to, subject: email.subject, html: email.html, text: email.text })
+    .then(() => {
+      console.log(`[Alertes] E-mail envoyé pour l'alerte ${alert.id}.`);
+      return true;
+    })
+    .catch((error) => {
+      console.error(
+        `[Alertes] E-mail non envoyé pour l'alerte ${alert.id} :`,
+        error instanceof Error ? error.message : error
+      );
+      return false;
+    });
+}
+
+/** Prochaine échéance d'un résumé : quotidien à 18h, hebdomadaire le lundi à 9h. */
+function nextDigestDueAt(frequency: 'daily' | 'weekly', from: Date): string {
+  const due = new Date(from);
+  if (frequency === 'weekly') {
+    const addDays = (1 - due.getDay() + 7) % 7;
+    due.setDate(due.getDate() + addDays);
+    due.setHours(9, 0, 0, 0);
+    if (due.getTime() <= from.getTime()) due.setDate(due.getDate() + 7);
+  } else {
+    due.setHours(18, 0, 0, 0);
+    if (due.getTime() <= from.getTime()) due.setDate(due.getDate() + 1);
+  }
+  return due.toISOString();
+}
+
+/** Ajoute un événement au résumé e-mail en attente au lieu de l'envoyer tout de suite. */
+function queueAlertEmailEvent(alert: PriceAlert, event: AlertEmailEvent, now: Date) {
+  const pending = alert.pendingEmailEvents ?? [];
+  const index = pending.findIndex((item) => item.vehicleId === event.vehicleId);
+  if (index === -1) pending.push(event);
+  else pending[index] = event;
+  alert.pendingEmailEvents = pending;
+  if (!alert.emailDigestDueAt && (alert.frequency === 'daily' || alert.frequency === 'weekly')) {
+    alert.emailDigestDueAt = nextDigestDueAt(alert.frequency, now);
+  }
+}
+
+function formatAlertEuro(value: number): string {
+  return `${new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 }).format(value)} €`;
+}
+
+/** Envoie les résumés e-mail arrivés à échéance (quotidien 18h, hebdomadaire lundi 9h). */
+async function flushDueAlertDigests(now: Date = new Date()) {
+  let changed = false;
+  for (const alert of alertsStore) {
+    const pending = alert.pendingEmailEvents;
+    if (!pending || pending.length === 0) continue;
+
+    if (!alert.active || !alert.ownerId) continue;
+
+    const channels = getAlertChannels(alert);
+    // Le canal a changé depuis la mise en attente : on respecte le choix actuel.
+    if (!channels.email) {
+      delete alert.pendingEmailEvents;
+      delete alert.emailDigestDueAt;
+      changed = true;
+      continue;
+    }
+
+    const frequency = alert.frequency === 'weekly' ? 'weekly' : alert.frequency === 'daily' ? 'daily' : 'instant';
+    const dueAt = frequency === 'instant' ? 0 : alert.emailDigestDueAt ? Date.parse(alert.emailDigestDueAt) : 0;
+    if (!Number.isFinite(dueAt) || dueAt > now.getTime()) continue;
+
+    const items = pending.map((event) => {
+      if (event.type === 'new_search_match') {
+        return {
+          title: event.vehicleTitle,
+          detail: `Nouveau véhicule correspondant à « ${event.searchTitle || 'Recherche enregistrée'} » : ${formatAlertEuro(event.newPrice ?? 0)}.`,
+          url: event.vehicleUrl
+        };
+      }
+      const oldPrice = event.oldPrice ?? 0;
+      const newPrice = event.newPrice ?? 0;
+      const drop = Math.max(0, oldPrice - newPrice);
+      return {
+        title: event.vehicleTitle,
+        detail:
+          `Prix passé de ${formatAlertEuro(oldPrice)} à ${formatAlertEuro(newPrice)} (-${formatAlertEuro(drop)})` +
+          (event.targetPrice ? ` ; seuil cible ${formatAlertEuro(event.targetPrice)} atteint.` : '.'),
+        url: event.vehicleUrl
+      };
+    });
+
+    const email = renderAlertDigestEmail({
+      frequency: frequency === 'weekly' ? 'weekly' : 'daily',
+      items,
+      appUrl: `${PUBLIC_APP_URL}/#/`,
+      alertsUrl: alertsManagerUrl()
+    });
+    const sent = await sendAlertEmail(alert, email);
+    if (sent) {
+      delete alert.pendingEmailEvents;
+      delete alert.emailDigestDueAt;
+      alert.lastTriggeredAt = now.toISOString();
+    } else {
+      // Échec d'envoi : on réessaie plus tard sans perdre les événements.
+      alert.emailDigestDueAt = new Date(now.getTime() + 15 * 60_000).toISOString();
+    }
+    changed = true;
+  }
+  if (changed) saveDatabase();
+}
+
+const ALERT_DIGEST_SWEEP_MS = Math.max(1000, Number(process.env.ALERT_DIGEST_SWEEP_MS) || 60_000);
+let alertDigestTimer: ReturnType<typeof setInterval> | null = null;
+let flushingDigests = false;
+
+function startAlertDigestSweep() {
+  if (alertDigestTimer) return;
+  const run = () => {
+    if (flushingDigests) return;
+    flushingDigests = true;
+    void flushDueAlertDigests()
+      .catch((err) => console.error('[Alertes] Envoi des résumés impossible :', err))
+      .finally(() => {
+        flushingDigests = false;
+      });
+  };
+  run();
+  alertDigestTimer = setInterval(run, ALERT_DIGEST_SWEEP_MS);
+  alertDigestTimer.unref?.();
+}
+
 function triggerPriceDropAlerts(vehicle: Vehicle, oldPrice: number, newPrice: number) {
   if (newPrice >= oldPrice) return;
   const priceDrop = oldPrice - newPrice;
   const dropPercent = Math.round((priceDrop / oldPrice) * 100);
 
   const matchingAlerts = alertsStore.filter(
-    a => a.active && a.type === 'vehicle_price_drop' && a.vehicleId === vehicle.id
+    a => a.active && a.ownerId && a.type === 'vehicle_price_drop' && a.vehicleId === vehicle.id
   );
 
   matchingAlerts.forEach(alert => {
@@ -784,22 +986,60 @@ function triggerPriceDropAlerts(vehicle: Vehicle, oldPrice: number, newPrice: nu
       return;
     }
 
-    const notif: AlertNotification = {
-      id: newId('notif'),
-      alertId: alert.id,
-      type: 'price_drop',
-      title: `🔥 Baisse de prix sur ${vehicle.title}`,
-      message: `Le prix a baissé de ${(oldPrice ?? 0).toLocaleString()} € à ${(newPrice ?? 0).toLocaleString()} € (-${(priceDrop ?? 0).toLocaleString()} €, -${dropPercent}%).`,
-      vehicleId: vehicle.id,
-      vehicleTitle: vehicle.title,
-      vehicleImage: vehicle.images[0] || 'https://images.unsplash.com/photo-1552519507-da3b142c6e3d?auto=format&fit=crop&w=1200&q=80',
-      oldPrice,
-      newPrice,
-      createdAt: new Date().toISOString(),
-      read: false
-    };
+    const channels = getAlertChannels(alert);
 
-    alertNotificationsStore.unshift(notif);
+    if (channels.inApp) {
+      const notif: AlertNotification = {
+        id: newId('notif'),
+        ownerId: alert.ownerId,
+        alertId: alert.id,
+        type: 'price_drop',
+        title: `🔥 Baisse de prix sur ${vehicle.title}`,
+        message: `Le prix a baissé de ${(oldPrice ?? 0).toLocaleString()} € à ${(newPrice ?? 0).toLocaleString()} € (-${(priceDrop ?? 0).toLocaleString()} €, -${dropPercent}%).`,
+        vehicleId: vehicle.id,
+        vehicleTitle: vehicle.title,
+        vehicleImage: vehicle.images[0] || 'https://images.unsplash.com/photo-1552519507-da3b142c6e3d?auto=format&fit=crop&w=1200&q=80',
+        oldPrice,
+        newPrice,
+        createdAt: new Date().toISOString(),
+        read: false
+      };
+
+      alertNotificationsStore.unshift(notif);
+    }
+
+    if (channels.email) {
+      const now = new Date();
+      if (alert.frequency === 'daily' || alert.frequency === 'weekly') {
+        queueAlertEmailEvent(
+          alert,
+          {
+            type: 'price_drop',
+            vehicleId: vehicle.id,
+            vehicleTitle: vehicle.title,
+            vehicleUrl: vehiclePublicUrl(vehicle.id),
+            oldPrice,
+            newPrice,
+            targetPrice: alert.targetPrice,
+            occurredAt: now.toISOString()
+          },
+          now
+        );
+      } else {
+        void sendAlertEmail(
+          alert,
+          renderPriceDropAlertEmail({
+            vehicleTitle: vehicle.title,
+            oldPrice,
+            newPrice,
+            targetPrice: alert.targetPrice,
+            vehicleUrl: vehiclePublicUrl(vehicle.id),
+            alertsUrl: alertsManagerUrl()
+          })
+        );
+      }
+    }
+
     alert.lastTriggeredAt = new Date().toISOString();
     alert.currentPrice = newPrice;
   });
@@ -807,7 +1047,7 @@ function triggerPriceDropAlerts(vehicle: Vehicle, oldPrice: number, newPrice: nu
 
 // Helper to check saved search alerts for newly posted vehicles
 function triggerSavedSearchAlerts(vehicle: Vehicle) {
-  const searchAlerts = alertsStore.filter(a => a.active && a.type === 'saved_search');
+  const searchAlerts = alertsStore.filter(a => a.active && a.ownerId && a.type === 'saved_search');
 
   searchAlerts.forEach(alert => {
     const c = alert.searchCriteria || {};
@@ -828,21 +1068,57 @@ function triggerSavedSearchAlerts(vehicle: Vehicle) {
       if (!match) return;
     }
 
-    const notif: AlertNotification = {
-      id: newId('notif'),
-      alertId: alert.id,
-      type: 'new_search_match',
-      title: `✨ Nouveau véhicule : ${vehicle.title}`,
-      message: `Un nouveau véhicule correspondant à votre alerte "${alert.searchTitle || 'Recherche enregistrée'}" est en ligne à ${(vehicle?.price ?? 0).toLocaleString()} €.`,
-      vehicleId: vehicle.id,
-      vehicleTitle: vehicle.title,
-      vehicleImage: vehicle.images[0] || 'https://images.unsplash.com/photo-1552519507-da3b142c6e3d?auto=format&fit=crop&w=1200&q=80',
-      newPrice: vehicle.price,
-      createdAt: new Date().toISOString(),
-      read: false
-    };
+    const channels = getAlertChannels(alert);
 
-    alertNotificationsStore.unshift(notif);
+    if (channels.inApp) {
+      const notif: AlertNotification = {
+        id: newId('notif'),
+        ownerId: alert.ownerId,
+        alertId: alert.id,
+        type: 'new_search_match',
+        title: `✨ Nouveau véhicule : ${vehicle.title}`,
+        message: `Un nouveau véhicule correspondant à votre alerte "${alert.searchTitle || 'Recherche enregistrée'}" est en ligne à ${(vehicle?.price ?? 0).toLocaleString()} €.`,
+        vehicleId: vehicle.id,
+        vehicleTitle: vehicle.title,
+        vehicleImage: vehicle.images[0] || 'https://images.unsplash.com/photo-1552519507-da3b142c6e3d?auto=format&fit=crop&w=1200&q=80',
+        newPrice: vehicle.price,
+        createdAt: new Date().toISOString(),
+        read: false
+      };
+
+      alertNotificationsStore.unshift(notif);
+    }
+
+    if (channels.email) {
+      const now = new Date();
+      if (alert.frequency === 'daily' || alert.frequency === 'weekly') {
+        queueAlertEmailEvent(
+          alert,
+          {
+            type: 'new_search_match',
+            vehicleId: vehicle.id,
+            vehicleTitle: vehicle.title,
+            vehicleUrl: vehiclePublicUrl(vehicle.id),
+            newPrice: vehicle.price,
+            searchTitle: alert.searchTitle || 'Recherche enregistrée',
+            occurredAt: now.toISOString()
+          },
+          now
+        );
+      } else {
+        void sendAlertEmail(
+          alert,
+          renderSavedSearchAlertEmail({
+            searchTitle: alert.searchTitle || 'Recherche enregistrée',
+            vehicleTitle: vehicle.title,
+            price: vehicle.price,
+            vehicleUrl: vehiclePublicUrl(vehicle.id),
+            alertsUrl: alertsManagerUrl()
+          })
+        );
+      }
+    }
+
     alert.lastTriggeredAt = new Date().toISOString();
   });
 }
@@ -943,6 +1219,561 @@ app.put('/api/account/favorites', async (req, res) => {
     console.error('Account favorites write error:', err);
     res.status(500).json({ error: 'Enregistrement des favoris impossible.' });
   }
+});
+
+// ==================== DONNÉES CLIENT / APPAREIL / 4X / AVIS ====================
+
+const DEVICE_ID_PATTERN = /^[A-Za-z0-9._:-]{3,128}$/;
+const SUPPORTED_LANGS = new Set(['fr', 'en', 'de', 'es', 'pt', 'nl']);
+const ORDER_4X_STATUSES = new Set(['pending_deposit', 'deposit_validated', 'completed', 'cancelled']);
+const RESERVATION_STATUSES = new Set(['pending', 'validated', 'cancelled']);
+const FEEDBACK_CATEGORIES = new Set(['general', 'navigation', 'catalog', 'pricing', 'speed']);
+
+function cleanString(value: unknown, maxLength: number): string {
+  return typeof value === 'string' ? value.trim().slice(0, maxLength) : '';
+}
+
+function cleanNumber(value: unknown, fallback = 0): number {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function validIsoDate(value: unknown, fallback: string): string {
+  if (typeof value === 'string' && !Number.isNaN(Date.parse(value))) return new Date(value).toISOString();
+  return fallback;
+}
+
+function sanitizeDeviceId(value: unknown): string {
+  const raw = typeof value === 'string' ? value.trim() : '';
+  return DEVICE_ID_PATTERN.test(raw) ? raw : '';
+}
+
+function saveClientStateRecord(record: ClientStateRecord): ClientStateRecord {
+  const saved: ClientStateRecord = { ...record, updatedAt: new Date().toISOString() };
+  clientStateStore[saved.id] = saved;
+  saveDatabase();
+  return saved;
+}
+
+function deleteClientStateRecord(id: string): void {
+  if (!(id in clientStateStore)) return;
+  delete clientStateStore[id];
+  saveDatabase();
+}
+
+/** Propriétaire des données : le compte connecté, sinon l'identifiant d'appareil. */
+async function resolveClientOwner(
+  req: express.Request
+): Promise<{ ownerId: string; userId: string | null; deviceId: string | null } | null> {
+  const user = await getSessionUser(req);
+  const bodyDevice =
+    req.body && typeof req.body === 'object' ? (req.body as { deviceId?: unknown }).deviceId : undefined;
+  const queryDevice = typeof req.query?.deviceId === 'string' ? req.query.deviceId : undefined;
+  const deviceId =
+    sanitizeDeviceId(req.get('x-device-id')) || sanitizeDeviceId(bodyDevice) || sanitizeDeviceId(queryDevice);
+  if (user) return { ownerId: `user:${user.id}`, userId: user.id, deviceId: deviceId || null };
+  if (deviceId) return { ownerId: `device:${deviceId}`, userId: null, deviceId };
+  return null;
+}
+
+function sanitizeRecentSearches(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const list: string[] = [];
+  for (const entry of value) {
+    if (typeof entry !== 'string') continue;
+    const text = entry.trim().replace(/\s+/g, ' ').slice(0, 100);
+    if (!text || list.some((existing) => existing.toLowerCase() === text.toLowerCase())) continue;
+    list.push(text);
+    if (list.length >= 5) break;
+  }
+  return list;
+}
+
+function sanitizeBehaviorState(raw: unknown): Record<string, any> {
+  const source = raw && typeof raw === 'object' ? (raw as Record<string, any>) : {};
+  const viewedVehicles = Array.isArray(source.viewedVehicles)
+    ? source.viewedVehicles
+        .slice(0, 50)
+        .map((item: any) => {
+          if (!item || typeof item !== 'object' || typeof item.id !== 'string' || !item.id.trim()) return null;
+          return {
+            id: cleanString(item.id, 80),
+            brand: cleanString(item.brand, 50),
+            category: cleanString(item.category, 40),
+            fuel: cleanString(item.fuel, 30),
+            ...(typeof item.transmission === 'string' ? { transmission: cleanString(item.transmission, 30) } : {}),
+            price: Math.max(0, cleanNumber(item.price, 0)),
+            powerHP: Math.max(0, cleanNumber(item.powerHP, 0)),
+            ...(typeof item.city === 'string' && item.city.trim() ? { city: cleanString(item.city, 80) } : {}),
+            timestamp: Math.max(0, cleanNumber(item.timestamp, Date.now()))
+          };
+        })
+        .filter(Boolean)
+    : [];
+
+  const searches = Array.isArray(source.searches)
+    ? source.searches
+        .slice(0, 30)
+        .map((item: any) => {
+          if (!item || typeof item !== 'object') return null;
+          const entry: Record<string, any> = {
+            timestamp: Math.max(0, cleanNumber(item.timestamp, Date.now()))
+          };
+          if (typeof item.query === 'string' && item.query.trim()) entry.query = cleanString(item.query, 100);
+          if (typeof item.brand === 'string' && item.brand.trim()) entry.brand = cleanString(item.brand, 50);
+          if (typeof item.category === 'string' && item.category.trim()) entry.category = cleanString(item.category, 40);
+          if (typeof item.fuel === 'string' && item.fuel.trim()) entry.fuel = cleanString(item.fuel, 30);
+          if (typeof item.maxPrice === 'number' && item.maxPrice > 0) {
+            entry.maxPrice = Math.min(Math.round(item.maxPrice), 50000000);
+          }
+          return entry;
+        })
+        .filter(Boolean)
+    : [];
+
+  const favoriteIds = Array.isArray(source.favoriteIds)
+    ? Array.from(
+        new Set(
+          source.favoriteIds
+            .filter((value: unknown): value is string => typeof value === 'string' && value.trim().length > 0)
+            .map((value) => value.slice(0, 64))
+        )
+      ).slice(0, 100)
+    : [];
+  const comparedIds = Array.isArray(source.comparedIds)
+    ? Array.from(
+        new Set(
+          source.comparedIds
+            .filter((value: unknown): value is string => typeof value === 'string' && value.trim().length > 0)
+            .map((value) => value.slice(0, 64))
+        )
+      ).slice(0, 20)
+    : [];
+
+  return { viewedVehicles, searches, favoriteIds, comparedIds };
+}
+
+function sanitizePriceDropState(raw: unknown): { prices: Record<string, any>; logs: Array<Record<string, any>> } {
+  const source = raw && typeof raw === 'object' ? (raw as Record<string, any>) : {};
+  const prices: Record<string, any> = {};
+  if (source.prices && typeof source.prices === 'object' && !Array.isArray(source.prices)) {
+    for (const [vehicleId, entry] of Object.entries(source.prices as Record<string, any>).slice(0, 200)) {
+      if (!entry || typeof entry !== 'object') continue;
+      const id = cleanString(entry.vehicleId || vehicleId, 80);
+      if (!id) continue;
+      prices[id] = {
+        vehicleId: id,
+        title: cleanString(entry.title, 200),
+        price: Math.max(0, cleanNumber(entry.price, 0)),
+        lastUpdated: Math.max(0, cleanNumber(entry.lastUpdated, Date.now()))
+      };
+    }
+  }
+  const logs = Array.isArray(source.logs)
+    ? source.logs
+        .slice(0, 50)
+        .map((item: any) => {
+          if (!item || typeof item !== 'object' || typeof item.id !== 'string' || !item.id.trim()) return null;
+          return {
+            id: cleanString(item.id, 120),
+            vehicleId: cleanString(item.vehicleId, 80),
+            title: cleanString(item.title, 200),
+            oldPrice: Math.max(0, cleanNumber(item.oldPrice, 0)),
+            newPrice: Math.max(0, cleanNumber(item.newPrice, 0)),
+            dropAmount: Math.max(0, cleanNumber(item.dropAmount, 0)),
+            dropPercentage: Math.max(0, cleanNumber(item.dropPercentage, 0)),
+            timestamp: Math.max(0, cleanNumber(item.timestamp, Date.now())),
+            ...(typeof item.image === 'string' ? { image: cleanString(item.image, 1000) } : {}),
+            read: Boolean(item.read)
+          };
+        })
+        .filter(Boolean)
+    : [];
+  return { prices, logs };
+}
+
+function sanitizeBankDetailsPayload(raw: unknown): Record<string, string> {
+  const source = raw && typeof raw === 'object' ? (raw as Record<string, any>) : {};
+  return {
+    accountHolder: cleanString(source.accountHolder, 160),
+    iban: cleanString(source.iban, 64),
+    bic: cleanString(source.bic, 32),
+    bankName: cleanString(source.bankName, 120),
+    bankAddress: cleanString(source.bankAddress, 240),
+    instructions: cleanString(source.instructions, 500)
+  };
+}
+
+function sanitizeOrder4x(raw: unknown, idOverride?: string): Record<string, any> {
+  const source = raw && typeof raw === 'object' ? (raw as Record<string, any>) : {};
+  const now = new Date().toISOString();
+  const id = idOverride || cleanString(source.id, 80) || newId('order4x');
+  const status = ORDER_4X_STATUSES.has(source.status) ? source.status : 'pending_deposit';
+  const tranches = Array.isArray(source.tranches)
+    ? source.tranches.slice(0, 12).map((t: any) => ({
+        number: cleanNumber(t?.number, 0),
+        percentageLabel: cleanString(t?.percentageLabel, 20),
+        percentageValue: cleanNumber(t?.percentageValue, 0),
+        amountEUR: cleanNumber(t?.amountEUR, 0),
+        dueDate: cleanString(t?.dueDate, 80),
+        isMandatoryDeposit: Boolean(t?.isMandatoryDeposit),
+        status: t?.status === 'paid' ? 'paid' : 'pending',
+        description: cleanString(t?.description, 240)
+      }))
+    : [];
+  const order: Record<string, any> = {
+    id,
+    referenceCode: cleanString(source.referenceCode, 80),
+    vehicleId: cleanString(source.vehicleId, 80),
+    vehicleTitle: cleanString(source.vehicleTitle, 200),
+    vehicleImage: cleanString(source.vehicleImage, 1000),
+    totalPriceEUR: Math.max(0, cleanNumber(source.totalPriceEUR, 0)),
+    depositAmountEUR: Math.max(0, cleanNumber(source.depositAmountEUR, 0)),
+    buyerName: cleanString(source.buyerName, 160),
+    buyerEmail: cleanString(source.buyerEmail, 200),
+    buyerPhone: cleanString(source.buyerPhone, 60),
+    buyerAddress: cleanString(source.buyerAddress, 300),
+    status,
+    createdAt: validIsoDate(source.createdAt, now),
+    bankDetails: sanitizeBankDetailsPayload(source.bankDetails),
+    tranches,
+    isDocumentsValidated: Boolean(source.isDocumentsValidated),
+    isContractGenerated: Boolean(source.isContractGenerated),
+    isContractSent: Boolean(source.isContractSent)
+  };
+  for (const key of ['identityCardUrl', 'proofOfAddressUrl', 'ribUrl', 'proofOfIncomeUrl', 'contractPdfUrl']) {
+    if (typeof source[key] === 'string') order[key] = cleanString(source[key], 500);
+  }
+  return order;
+}
+
+function sanitizeReservation(raw: unknown, idOverride?: string): Record<string, any> {
+  const source = raw && typeof raw === 'object' ? (raw as Record<string, any>) : {};
+  const now = new Date().toISOString();
+  const rawId = idOverride || cleanString(source.id, 80);
+  const id = rawId && /^[A-Za-z0-9._:-]{3,100}$/.test(rawId) ? rawId : newId('res');
+  const reservation: Record<string, any> = {
+    id,
+    referenceCode: cleanString(source.referenceCode, 80),
+    vehicleId: cleanString(source.vehicleId, 80),
+    vehicleTitle: cleanString(source.vehicleTitle, 200),
+    vehicleImage: cleanString(source.vehicleImage, 1000),
+    vehiclePrice: Math.max(0, cleanNumber(source.vehiclePrice, 0)),
+    buyerName: cleanString(source.buyerName, 160),
+    buyerEmail: cleanString(source.buyerEmail, 200),
+    buyerPhone: cleanString(source.buyerPhone, 60),
+    buyerAddress: cleanString(source.buyerAddress, 300),
+    carteGriseAddress: cleanString(source.carteGriseAddress, 300),
+    status: RESERVATION_STATUSES.has(source.status) ? source.status : 'pending',
+    createdAt: validIsoDate(source.createdAt, now)
+  };
+  if (typeof source.orderFormContent === 'string') reservation.orderFormContent = source.orderFormContent.slice(0, 20000);
+  if (typeof source.salesContractContent === 'string') {
+    reservation.salesContractContent = source.salesContractContent.slice(0, 20000);
+  }
+  if (typeof source.emailSubject === 'string') reservation.emailSubject = cleanString(source.emailSubject, 200);
+  if (typeof source.emailBody === 'string') reservation.emailBody = source.emailBody.slice(0, 20000);
+  if (typeof source.emailSent === 'boolean') reservation.emailSent = source.emailSent;
+  return reservation;
+}
+
+function sanitizeFeedback(raw: unknown): Record<string, any> | null {
+  const source = raw && typeof raw === 'object' ? (raw as Record<string, any>) : {};
+  const rating = Math.round(cleanNumber(source.rating, 0));
+  if (rating < 1 || rating > 5) return null;
+  const rawId = cleanString(source.id, 80);
+  const id = rawId && /^[A-Za-z0-9._:-]{3,100}$/.test(rawId) ? rawId : newId('fb');
+  return {
+    id,
+    rating,
+    comment: cleanString(source.comment, 500) || 'Avis positif sur la plateforme',
+    role: source.role === 'admin' ? 'admin' : 'buyer',
+    category: FEEDBACK_CATEGORIES.has(source.category) ? source.category : 'general',
+    createdAt: validIsoDate(source.createdAt, new Date().toISOString())
+  };
+}
+
+// POST /api/devices - Enregistre l'identifiant d'appareil (anonyme ou rattaché au compte)
+app.post('/api/devices', async (req, res) => {
+  const bodyDevice = req.body && typeof req.body === 'object' ? (req.body as { deviceId?: unknown }).deviceId : undefined;
+  const deviceId = sanitizeDeviceId(req.get('x-device-id')) || sanitizeDeviceId(bodyDevice);
+  if (!deviceId) return res.status(400).json({ error: "Identifiant d'appareil invalide." });
+  const user = await getSessionUser(req);
+  const key = `device:${deviceId}`;
+  const existing = clientStateStore[key];
+  const now = new Date().toISOString();
+  saveClientStateRecord({
+    ...(existing || {}),
+    id: key,
+    deviceId,
+    firstSeenAt: existing?.firstSeenAt || now,
+    lastSeenAt: now,
+    userId: user?.id || existing?.userId || null,
+    userAgent: cleanString(req.get('user-agent'), 300)
+  });
+  res.json({ ok: true, deviceId });
+});
+
+// GET /api/devices - Liste des appareils (admin)
+app.get('/api/devices', requireAdmin, (_req, res) => {
+  const devices = Object.values(clientStateStore)
+    .filter((record) => record.id.startsWith('device:'))
+    .sort((a, b) => String(b.lastSeenAt || '').localeCompare(String(a.lastSeenAt || '')));
+  res.json(devices);
+});
+
+// GET /api/client/preferences - Langue et recherches récentes
+app.get('/api/client/preferences', async (req, res) => {
+  const owner = await resolveClientOwner(req);
+  if (!owner) return res.status(400).json({ error:"Session ou identifiant d'appareil requis." });
+  const record = clientStateStore[`pref:${owner.ownerId}`];
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({
+    language: record?.language ?? null,
+    recentSearches: Array.isArray(record?.recentSearches) ? record.recentSearches : [],
+    updatedAt: record?.updatedAt ?? null
+  });
+});
+
+// PUT /api/client/preferences - Enregistre la langue et/ou les recherches récentes
+app.put('/api/client/preferences', async (req, res) => {
+  const owner = await resolveClientOwner(req);
+  if (!owner) return res.status(400).json({ error:"Session ou identifiant d'appareil requis." });
+  const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+  const key = `pref:${owner.ownerId}`;
+  const existing = clientStateStore[key];
+  const next: ClientStateRecord = { ...(existing || {}), id: key, ownerId: owner.ownerId };
+  let changed = false;
+  if ('language' in body) {
+    if (typeof body.language === 'string' && SUPPORTED_LANGS.has(body.language)) {
+      next.language = body.language;
+      changed = true;
+    } else if (body.language === null) {
+      delete next.language;
+      changed = true;
+    }
+  }
+  if ('recentSearches' in body) {
+    if (!Array.isArray(body.recentSearches)) {
+      return res.status(400).json({ error: 'recentSearches doit être un tableau.' });
+    }
+    next.recentSearches = sanitizeRecentSearches(body.recentSearches);
+    changed = true;
+  }
+  if (!changed) return res.status(400).json({ error: 'Aucune préférence valide fournie.' });
+  const saved = saveClientStateRecord(next);
+  res.json({
+    language: saved.language ?? null,
+    recentSearches: Array.isArray(saved.recentSearches) ? saved.recentSearches : [],
+    updatedAt: saved.updatedAt
+  });
+});
+
+// GET /api/client/behavior - Suivi comportemental local (clics, recherches, favoris, comparaisons)
+app.get('/api/client/behavior', async (req, res) => {
+  const owner = await resolveClientOwner(req);
+  if (!owner) return res.status(400).json({ error:"Session ou identifiant d'appareil requis." });
+  const record = clientStateStore[`behavior:${owner.ownerId}`];
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({
+    state: sanitizeBehaviorState(record),
+    updatedAt: record?.updatedAt ?? null
+  });
+});
+
+// PUT /api/client/behavior - Enregistre le suivi comportemental
+app.put('/api/client/behavior', async (req, res) => {
+  const owner = await resolveClientOwner(req);
+  if (!owner) return res.status(400).json({ error:"Session ou identifiant d'appareil requis." });
+  const state = sanitizeBehaviorState(req.body);
+  const saved = saveClientStateRecord({ id: `behavior:${owner.ownerId}`, ownerId: owner.ownerId, ...state });
+  res.json({ ok: true, state, updatedAt: saved.updatedAt });
+});
+
+// GET /api/client/favorite-price-drops - Prix suivis et journaux de baisse des favoris
+app.get('/api/client/favorite-price-drops', async (req, res) => {
+  const owner = await resolveClientOwner(req);
+  if (!owner) return res.status(400).json({ error:"Session ou identifiant d'appareil requis." });
+  const record = clientStateStore[`priceDrops:${owner.ownerId}`];
+  const state = sanitizePriceDropState(record);
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ ...state, updatedAt: record?.updatedAt ?? null });
+});
+
+// PUT /api/client/favorite-price-drops - Enregistre les prix suivis et journaux de baisse
+app.put('/api/client/favorite-price-drops', async (req, res) => {
+  const owner = await resolveClientOwner(req);
+  if (!owner) return res.status(400).json({ error:"Session ou identifiant d'appareil requis." });
+  const state = sanitizePriceDropState(req.body);
+  const saved = saveClientStateRecord({ id: `priceDrops:${owner.ownerId}`, ownerId: owner.ownerId, ...state });
+  res.json({ ok: true, ...state, updatedAt: saved.updatedAt });
+});
+
+// GET /api/4x/active-user - Formulaire d'inscription du parcours 4x
+app.get('/api/4x/active-user', async (req, res) => {
+  const owner = await resolveClientOwner(req);
+  if (!owner) return res.status(400).json({ error:"Session ou identifiant d'appareil requis." });
+  const record = clientStateStore[`active4x:${owner.ownerId}`];
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({
+    user: record
+      ? {
+          name: record.name || '',
+          email: record.email || '',
+          phone: record.phone || '',
+          address: record.address || ''
+        }
+      : null
+  });
+});
+
+// PUT /api/4x/active-user - Enregistre l'inscription du parcours 4x
+app.put('/api/4x/active-user', async (req, res) => {
+  const owner = await resolveClientOwner(req);
+  if (!owner) return res.status(400).json({ error:"Session ou identifiant d'appareil requis." });
+  const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+  const user = {
+    name: cleanString(body.name, 160),
+    email: cleanString(body.email, 200),
+    phone: cleanString(body.phone, 60),
+    address: cleanString(body.address, 300)
+  };
+  if (!user.name || !user.email || !user.phone || !user.address) {
+    return res.status(400).json({ error: "Champs d'inscription incomplets." });
+  }
+  saveClientStateRecord({ id: `active4x:${owner.ownerId}`, ownerId: owner.ownerId, ...user });
+  res.json({ ok: true, user });
+});
+
+// GET /api/4x/bank-details - Coordonnées bancaires admin (configurées côté serveur)
+// Réservé à l'administration : le parcours de commande est désactivé et un client
+// n'a pas à voir le RIB de la société.
+app.get('/api/4x/bank-details', requireAdmin, (_req, res) => {
+  const record = clientStateStore['bankDetails:admin'];
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ bankDetails: record ? sanitizeBankDetailsPayload(record) : null });
+});
+
+// PUT /api/4x/bank-details - Enregistre les coordonnées bancaires admin
+app.put('/api/4x/bank-details', requireAdmin, (req, res) => {
+  const bankDetails = sanitizeBankDetailsPayload(req.body);
+  saveClientStateRecord({ id: 'bankDetails:admin', ...bankDetails });
+  res.json({ ok: true, bankDetails });
+});
+
+// GET /api/4x/orders - Commandes 4x (admin)
+app.get('/api/4x/orders', requireAdmin, (_req, res) => {
+  const orders = Object.values(clientStateStore)
+    .filter((record) => record.id.startsWith('order4x:'))
+    .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))
+    .map((record) => {
+      const { orderId, ...rest } = record;
+      return { ...rest, id: orderId || record.id.replace(/^order4x:/, '') };
+    });
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(orders);
+});
+
+// POST /api/4x/orders - Crée une commande 4x (paiement désactivé, stockage seulement)
+app.post('/api/4x/orders', (req, res) => {
+  const order = sanitizeOrder4x(req.body);
+  if (!order.vehicleId && !order.vehicleTitle) {
+    return res.status(400).json({ error: 'Commande 4x incomplète.' });
+  }
+  saveClientStateRecord({ ...order, id: `order4x:${order.id}`, orderId: order.id });
+  res.status(201).json(order);
+});
+
+// PATCH /api/4x/orders/:id - Met à jour une commande 4x (admin)
+app.patch('/api/4x/orders/:id', requireAdmin, (req, res) => {
+  const orderId = cleanString(req.params.id, 80);
+  const key = `order4x:${orderId}`;
+  const existing = clientStateStore[key];
+  if (!existing) return res.status(404).json({ error: 'Commande 4x introuvable.' });
+  const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, any>) : {};
+  const next: ClientStateRecord = { ...existing };
+  if (ORDER_4X_STATUSES.has(body.status)) {
+    next.status = body.status;
+    const tranches = Array.isArray(next.tranches) ? [...next.tranches] : [];
+    if (body.status === 'deposit_validated' || body.status === 'completed') {
+      if (tranches[0]) tranches[0] = { ...tranches[0], status: 'paid' };
+    }
+    if (body.status === 'completed') {
+      for (let i = 0; i < tranches.length; i += 1) tranches[i] = { ...tranches[i], status: 'paid' };
+    }
+    next.tranches = tranches;
+  }
+  for (const flag of ['isDocumentsValidated', 'isContractGenerated', 'isContractSent']) {
+    if (typeof body[flag] === 'boolean') next[flag] = body[flag];
+  }
+  if (typeof body.contractPdfUrl === 'string') next.contractPdfUrl = cleanString(body.contractPdfUrl, 500);
+  saveClientStateRecord({ ...next, id: key, orderId });
+  const saved = { ...clientStateStore[key] } as Record<string, any>;
+  delete saved.updatedAt;
+  saved.id = orderId;
+  res.json(saved);
+});
+
+// GET /api/reservations - Réservations locales (admin)
+app.get('/api/reservations', requireAdmin, (_req, res) => {
+  const reservations = Object.values(clientStateStore)
+    .filter((record) => record.id.startsWith('reservation:'))
+    .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))
+    .map((record) => {
+      const { reservationId, ...rest } = record;
+      return { ...rest, id: reservationId || record.id.replace(/^reservation:/, '') };
+    });
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(reservations);
+});
+
+// POST /api/reservations - Crée une réservation (assistant)
+app.post('/api/reservations', (req, res) => {
+  const reservation = sanitizeReservation(req.body);
+  if (!reservation.vehicleId || !reservation.buyerName || !reservation.buyerEmail) {
+    return res.status(400).json({ error: 'Réservation incomplète.' });
+  }
+  saveClientStateRecord({ ...reservation, id: `reservation:${reservation.id}`, reservationId: reservation.id });
+  res.status(201).json(reservation);
+});
+
+// PUT /api/reservations/:id - Met à jour une réservation (admin)
+app.put('/api/reservations/:id', requireAdmin, (req, res) => {
+  const id = cleanString(req.params.id, 80);
+  const reservation = sanitizeReservation(req.body, id);
+  saveClientStateRecord({ ...reservation, id: `reservation:${reservation.id}`, reservationId: reservation.id });
+  res.json(reservation);
+});
+
+// DELETE /api/reservations/:id - Supprime une réservation (admin)
+app.delete('/api/reservations/:id', requireAdmin, (req, res) => {
+  deleteClientStateRecord(`reservation:${cleanString(req.params.id, 80)}`);
+  res.json({ success: true });
+});
+
+// POST /api/feedback - Avis envoyé depuis FeedbackModal
+app.post('/api/feedback', (req, res) => {
+  const feedback = sanitizeFeedback(req.body);
+  if (!feedback) return res.status(400).json({ error: 'Note invalide (1 à 5 requis).' });
+  saveClientStateRecord({ ...feedback, id: `feedback:${feedback.id}`, feedbackId: feedback.id });
+  res.status(201).json({ ok: true, feedback });
+});
+
+// GET /api/feedback - Liste des avis (admin)
+app.get('/api/feedback', requireAdmin, (_req, res) => {
+  const feedbacks = Object.values(clientStateStore)
+    .filter((record) => record.id.startsWith('feedback:'))
+    .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))
+    .map((record) => ({
+      id: record.feedbackId || record.id.replace(/^feedback:/, ''),
+      rating: record.rating,
+      comment: record.comment,
+      role: record.role,
+      category: record.category,
+      createdAt: record.createdAt
+    }));
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(feedbacks);
 });
 
 // Dynamic SEO Sitemap XML generator endpoint
@@ -1444,7 +2275,7 @@ app.put('/api/vehicles/:id', requireAdmin, (req, res) => {
 });
 
 // POST /api/vehicles/:id/simulate-price-drop - Helper endpoint to test price drop alert live!
-app.post('/api/vehicles/:id/simulate-price-drop', requireAdmin, (req, res) => {
+app.post('/api/vehicles/:id/simulate-price-drop', requireAdmin, async (req, res) => {
   const { id } = req.params;
   const { dropAmount } = req.body;
   const vehicle = vehiclesStore.find(v => v.id === id);
@@ -1464,19 +2295,28 @@ app.post('/api/vehicles/:id/simulate-price-drop', requireAdmin, (req, res) => {
     price: newPrice
   });
 
-  // Ensure an active alert exists for this vehicle if user wants to test
-  let existingAlert = alertsStore.find(a => a.vehicleId === vehicle.id && a.type === 'vehicle_price_drop');
-  if (!existingAlert) {
+  // Alerte de test créée pour l'administrateur qui lance la simulation.
+  const owner = await resolveClientOwner(req);
+  let existingAlert = alertsStore.find(
+    a =>
+      a.vehicleId === vehicle.id &&
+      a.type === 'vehicle_price_drop' &&
+      a.ownerId === owner?.ownerId
+  );
+  if (!existingAlert && owner) {
     existingAlert = {
       id: newId('alert-auto'),
+      ownerId: owner.ownerId,
       type: 'vehicle_price_drop',
       vehicleId: vehicle.id,
       vehicleTitle: vehicle.title,
       vehicleImage: vehicle.images[0],
       currentPrice: oldPrice,
-      email: 'user@grautomobile.fr',
+      email: '',
       frequency: 'instant',
-      notifyMethod: 'both',
+      // Alerte créée pour le test du simulateur : l'adresse est fictive, donc
+      // notification dans l'application uniquement.
+      notifyMethod: 'app',
       createdAt: new Date().toISOString(),
       active: true
     };
@@ -1496,14 +2336,32 @@ app.post('/api/vehicles/:id/simulate-price-drop', requireAdmin, (req, res) => {
 });
 
 // ==================== PRICE ALERTS API ENDPOINTS ====================
+// Chaque alerte et chaque notification appartient à un seul propriétaire :
+// le compte connecté (`user:<id>`), sinon l'appareil (`device:<id>`).
 
-// GET /api/alerts - Get user alerts
-app.get('/api/alerts', (_req, res) => {
-  res.json(alertsStore);
+/** Propriétaire requis : sans session ni identifiant d'appareil, réponse 400. */
+async function requireAlertOwner(req: express.Request, res: express.Response) {
+  const owner = await resolveClientOwner(req);
+  if (!owner) {
+    res.status(400).json({ error: "Session ou identifiant d'appareil requis." });
+    return null;
+  }
+  return owner;
+}
+
+// GET /api/alerts - Alertes du propriétaire courant
+app.get('/api/alerts', async (req, res) => {
+  const owner = await requireAlertOwner(req, res);
+  if (!owner) return;
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(alertsStore.filter(a => a.ownerId === owner.ownerId));
 });
 
-// POST /api/alerts - Subscribe / create new alert
-app.post('/api/alerts', (req, res) => {
+// POST /api/alerts - Crée ou met à jour une alerte du propriétaire courant
+app.post('/api/alerts', async (req, res) => {
+  const owner = await requireAlertOwner(req, res);
+  if (!owner) return;
+  const sessionUser = await getSessionUser(req);
   const {
     type,
     vehicleId,
@@ -1522,20 +2380,37 @@ app.post('/api/alerts', (req, res) => {
     return res.status(400).json({ error: 'Champs d\'alerte incomplets' });
   }
 
-  // Check if existing alert for same vehicle
+  // Mise à jour limitée aux alertes du même propriétaire.
   if (type === 'vehicle_price_drop' && vehicleId) {
     const existingIndex = alertsStore.findIndex(
-      a => a.type === 'vehicle_price_drop' && a.vehicleId === vehicleId
+      a => a.type === 'vehicle_price_drop' && a.vehicleId === vehicleId && a.ownerId === owner.ownerId
     );
     if (existingIndex !== -1) {
-      alertsStore[existingIndex] = {
-        ...alertsStore[existingIndex],
+      const previous = alertsStore[existingIndex];
+      const nextFrequency = frequency || previous.frequency;
+      const nextNotifyMethod = notifyMethod || previous.notifyMethod;
+      const updated = {
+        ...previous,
         targetPrice: targetPrice ? Number(targetPrice) : undefined,
-        email: email || alertsStore[existingIndex].email,
-        frequency: frequency || alertsStore[existingIndex].frequency,
-        notifyMethod: notifyMethod || alertsStore[existingIndex].notifyMethod,
+        email: (typeof email === 'string' && email.trim()) || sessionUser?.email || previous.email,
+        frequency: nextFrequency,
+        notifyMethod: nextNotifyMethod,
         active: true
       };
+      if (getAlertChannels(updated).email && updated.pendingEmailEvents?.length) {
+        if (nextFrequency === 'daily' || nextFrequency === 'weekly') {
+          if (previous.frequency !== nextFrequency || !updated.emailDigestDueAt) {
+            updated.emailDigestDueAt = nextDigestDueAt(nextFrequency, new Date());
+          }
+        } else {
+          delete updated.emailDigestDueAt;
+        }
+      }
+      if (!getAlertChannels(updated).email) {
+        delete updated.pendingEmailEvents;
+        delete updated.emailDigestDueAt;
+      }
+      alertsStore[existingIndex] = updated;
       saveDatabase();
       return res.json(alertsStore[existingIndex]);
     }
@@ -1543,6 +2418,7 @@ app.post('/api/alerts', (req, res) => {
 
   const newAlert: PriceAlert = {
     id: newId('alert'),
+    ownerId: owner.ownerId,
     type,
     vehicleId,
     vehicleTitle,
@@ -1551,7 +2427,7 @@ app.post('/api/alerts', (req, res) => {
     targetPrice: targetPrice ? Number(targetPrice) : undefined,
     searchTitle: searchTitle || 'Alerte recherche',
     searchCriteria,
-    email: email || 'user@grautomobile.fr',
+    email: (typeof email === 'string' && email.trim()) || sessionUser?.email || '',
     frequency: frequency || 'instant',
     notifyMethod: notifyMethod || 'both',
     createdAt: new Date().toISOString(),
@@ -1563,48 +2439,73 @@ app.post('/api/alerts', (req, res) => {
   res.status(201).json(newAlert);
 });
 
-// DELETE /api/alerts/:id
-app.delete('/api/alerts/:id', (req, res) => {
+// DELETE /api/alerts/:id - Seulement les alertes du propriétaire courant
+app.delete('/api/alerts/:id', async (req, res) => {
+  const owner = await requireAlertOwner(req, res);
+  if (!owner) return;
   const { id } = req.params;
-  alertsStore = alertsStore.filter(a => a.id !== id);
+  const index = alertsStore.findIndex(a => a.id === id && a.ownerId === owner.ownerId);
+  if (index === -1) {
+    return res.status(404).json({ error: 'Alerte introuvable' });
+  }
+  alertsStore.splice(index, 1);
   saveDatabase();
   res.json({ success: true, message: 'Alerte supprimée avec succès' });
 });
 
-// PATCH /api/alerts/:id/toggle - Toggle active status
-app.patch('/api/alerts/:id/toggle', (req, res) => {
+// PATCH /api/alerts/:id/toggle - Seulement une alerte du propriétaire courant
+app.patch('/api/alerts/:id/toggle', async (req, res) => {
+  const owner = await requireAlertOwner(req, res);
+  if (!owner) return;
   const { id } = req.params;
-  const alert = alertsStore.find(a => a.id === id);
+  const alert = alertsStore.find(a => a.id === id && a.ownerId === owner.ownerId);
   if (!alert) {
     return res.status(404).json({ error: 'Alerte introuvable' });
   }
   alert.active = !alert.active;
+  // En pause, les résumés e-mail en attente sont abandonnés.
+  if (!alert.active) {
+    delete alert.pendingEmailEvents;
+    delete alert.emailDigestDueAt;
+  }
   saveDatabase();
   res.json(alert);
 });
 
-// GET /api/alerts/notifications
-app.get('/api/alerts/notifications', (_req, res) => {
-  res.json(alertNotificationsStore);
+// GET /api/alerts/notifications - Notifications du propriétaire courant
+app.get('/api/alerts/notifications', async (req, res) => {
+  const owner = await requireAlertOwner(req, res);
+  if (!owner) return;
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(alertNotificationsStore.filter(n => n.ownerId === owner.ownerId));
 });
 
-// POST /api/alerts/notifications/:id/read
-app.post('/api/alerts/notifications/:id/read', (req, res) => {
+// POST /api/alerts/notifications/:id/read - Seulement une notification possédée
+app.post('/api/alerts/notifications/:id/read', async (req, res) => {
+  const owner = await requireAlertOwner(req, res);
+  if (!owner) return;
   const { id } = req.params;
-  const notif = alertNotificationsStore.find(n => n.id === id);
-  if (notif) {
-    notif.read = true;
-    saveDatabase();
+  const notif = alertNotificationsStore.find(n => n.id === id && n.ownerId === owner.ownerId);
+  if (!notif) {
+    return res.status(404).json({ error: 'Notification introuvable' });
   }
+  notif.read = true;
+  saveDatabase();
   res.json({ success: true, notif });
 });
 
-// POST /api/alerts/notifications/read-all
-app.post('/api/alerts/notifications/read-all', (_req, res) => {
+// POST /api/alerts/notifications/read-all - Notifications du propriétaire courant
+app.post('/api/alerts/notifications/read-all', async (req, res) => {
+  const owner = await requireAlertOwner(req, res);
+  if (!owner) return;
+  let changed = false;
   alertNotificationsStore.forEach(n => {
-    n.read = true;
+    if (n.ownerId === owner.ownerId && !n.read) {
+      n.read = true;
+      changed = true;
+    }
   });
-  saveDatabase();
+  if (changed) saveDatabase();
   res.json({ success: true });
 });
 
@@ -2259,7 +3160,8 @@ app.get('/api/stats/admin', requireAdmin, (_req, res) => {
 });
 
 // AI Description Pitch Generator
-app.post('/api/ai/pitch', async (req, res) => {
+// Réservé à l'administration : outil de rédaction d'annonces (CreateListingModal).
+app.post('/api/ai/pitch', requireAdmin, async (req, res) => {
   try {
     const { brand, model, year, mileage, fuel, transmission, powerHP, color, features } = req.body;
     const ai = getGeminiAI();
@@ -2385,11 +3287,30 @@ function cosineSimilarity(a: Record<string, number>, b: Record<string, number>):
   return dot / (Math.sqrt(magA) * Math.sqrt(magB));
 }
 
+/**
+ * Un identifiant user_interests appartient au propriétaire courant si c'est
+ * l'identifiant de son compte connecté, ou celui de son appareil sans compte.
+ * Même règle que les alertes.
+ */
+function canAccessInterestId(
+  owner: { userId: string | null; deviceId: string | null },
+  userId: string
+): boolean {
+  if (owner.userId) return userId === owner.userId;
+  if (owner.deviceId) return userId === owner.deviceId;
+  return false;
+}
+
 // POST /api/user-interests - Save/update tracked search preferences & vehicle clicks
-app.post('/api/user-interests', (req, res) => {
+app.post('/api/user-interests', async (req, res) => {
+  const owner = await requireAlertOwner(req, res);
+  if (!owner) return;
   const sanitized = sanitizeInterestRecordServer(req.body);
   if (!sanitized) {
     return res.status(400).json({ error: 'Identifiant utilisateur ou données user_interests invalides.' });
+  }
+  if (!canAccessInterestId(owner, sanitized.userId)) {
+    return res.status(403).json({ error: 'Vous ne pouvez modifier que vos propres centres d\'intérêt.' });
   }
 
   const existing = userInterestsStore[sanitized.userId];
@@ -2416,39 +3337,54 @@ app.post('/api/user-interests', (req, res) => {
   res.json({ status: 'ok', record: userInterestsStore[sanitized.userId] });
 });
 
-// GET /api/user-interests/:userId - Retrieve stored user_interests record
-app.get('/api/user-interests/:userId', (req, res) => {
+// GET /api/user-interests/:userId - Retrieve stored user_interests record (propriétaire seulement)
+app.get('/api/user-interests/:userId', async (req, res) => {
+  const owner = await requireAlertOwner(req, res);
+  if (!owner) return;
   const userId = String(req.params.userId || '').trim();
   if (!/^[a-zA-Z0-9_-]{3,128}$/.test(userId)) {
     return res.status(400).json({ error: 'Identifiant utilisateur invalide.' });
+  }
+  // Un autre propriétaire répond 404, comme pour les alertes.
+  if (!canAccessInterestId(owner, userId)) {
+    return res.status(404).json({ error: 'Aucun historique trouvé pour cet utilisateur.' });
   }
   const record = userInterestsStore[userId];
   if (!record) {
     return res.status(404).json({ error: 'Aucun historique trouvé pour cet utilisateur.' });
   }
+  res.setHeader('Cache-Control', 'no-store');
   res.json(record);
 });
 
 // POST /api/recommendations/collaborative - Collaborative Filtering Recommendations
-app.post('/api/recommendations/collaborative', (req, res) => {
+app.post('/api/recommendations/collaborative', async (req, res) => {
   try {
+    const owner = await resolveClientOwner(req);
+    const ownInterestId = owner ? owner.userId || owner.deviceId : null;
     const { userId, userInterests: clientInterests, limit = 4 } = req.body || {};
     const requestedLimit = Math.max(1, Math.min(Number(limit) || 4, 12));
 
     let activeRecord: UserInterestRecord | null = null;
     if (clientInterests) {
+      // L'identifiant enregistré est toujours celui du propriétaire courant.
       const sanitized = sanitizeInterestRecordServer({
         ...clientInterests,
-        userId: clientInterests.userId || userId || 'guest-session'
+        userId: ownInterestId || clientInterests.userId || userId || 'guest-session'
       });
       if (sanitized) {
         activeRecord = sanitized;
-        if (sanitized.totalInteractions > 0) {
+        if (ownInterestId && sanitized.userId === ownInterestId && sanitized.totalInteractions > 0) {
           userInterestsStore[sanitized.userId] = sanitized;
           saveDatabase();
         }
       }
-    } else if (typeof userId === 'string' && userInterestsStore[userId]) {
+    } else if (
+      typeof userId === 'string' &&
+      ownInterestId &&
+      userId === ownInterestId &&
+      userInterestsStore[userId]
+    ) {
       activeRecord = userInterestsStore[userId];
     }
 
@@ -2901,6 +3837,7 @@ async function startServer() {
 
   app.listen(PORT, HOST, () => {
     console.log(`GRAUTOMOBILE server running on http://${HOST}:${PORT}`);
+    startAlertDigestSweep();
     // Ligne de diagnostic : jamais la valeur du jeton.
     console.log(
       `[admin] ADMIN_TOKEN ${ADMIN_TOKEN ? 'set' : 'missing'} ; ADMIN_EMAILS ${adminEmails.size > 0 ? 'set' : 'missing'}`

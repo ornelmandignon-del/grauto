@@ -18,6 +18,7 @@ import {
 import { Reservation } from '../types';
 import {
   getAllReservations,
+  loadReservationsFromServer,
   saveReservation,
   deleteReservation,
   generateDefaultDocuments,
@@ -43,6 +44,20 @@ export const AdminReservationsList: React.FC = () => {
 
   useEffect(() => {
     loadReservations();
+    let cancelled = false;
+    loadReservationsFromServer()
+      .then((remote) => {
+        if (cancelled || !remote) return;
+        setReservations(remote);
+        if (remote.length > 0) {
+          const firstPending = remote.find((r) => r.status === 'pending');
+          setExpandedId(firstPending?.id || remote[0].id);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const loadReservations = () => {

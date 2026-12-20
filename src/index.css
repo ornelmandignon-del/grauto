@@ -1,8 +1,18 @@
 @import "tailwindcss";
 
+@theme {
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+  --font-weight-light: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 500;
+  --font-weight-bold: 600;
+  --font-weight-extrabold: 600;
+  --font-weight-black: 600;
+}
+
 @layer base {
   html, body {
-    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+    font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
@@ -19,6 +29,10 @@
 
   p, span, label, input, select, button {
     font-weight: 400;
+  }
+
+  strong, b {
+    font-weight: 600;
   }
 }
 
@@ -53,23 +67,31 @@
   animation: fadeInUp 0.45s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
-/* Google Translate Smooth Integration Overrides */
+/* Traduction automatique : masquer complètement tout élément Google Translate */
 .goog-te-banner-frame.skiptranslate,
 .goog-te-banner-frame,
 iframe.goog-te-banner-frame,
+.goog-te-balloon-frame,
 #goog-gt-tt,
-.goog-te-balloon-frame {
+#google_translate_element,
+.skiptranslate {
   display: none !important;
   visibility: hidden !important;
+  height: 0 !important;
+  width: 0 !important;
 }
 
+html,
 body {
   top: 0px !important;
+  margin-top: 0 !important;
   position: static !important;
 }
 
-.skiptranslate {
-  display: inline !important;
+/* Le bandeau Google déplace le body : neutraliser la marge injectée */
+body.translated-ltr,
+body.translated-rtl {
+  top: 0px !important;
 }
 
 #google_translate_element {

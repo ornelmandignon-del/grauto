@@ -172,7 +172,7 @@ export const VehicleCard: React.FC<VehicleCardProps> = ({
         <div className="flex-1 flex flex-col justify-between py-0.5 min-w-0">
           <div className="space-y-2">
             <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-1 sm:gap-3">
-              <h4 className="font-semibold text-sm sm:text-base text-slate-900 group-hover:text-emerald-600 transition-colors truncate">
+              <h4 className="min-w-0 font-semibold text-sm sm:text-base text-slate-900 group-hover:text-emerald-600 transition-colors line-clamp-2">
                 {vehicle.title}
               </h4>
               <span className="text-base sm:text-lg font-bold text-slate-900 shrink-0">
@@ -384,7 +384,7 @@ export const VehicleCard: React.FC<VehicleCardProps> = ({
       <div className="p-3.5 space-y-2.5 flex-1 flex flex-col justify-between">
         <div>
           <div className="flex items-start justify-between gap-2">
-            <h4 className="font-medium text-sm text-slate-900 line-clamp-1 group-hover:text-emerald-600 transition-colors">
+            <h4 className="font-medium text-sm text-slate-900 line-clamp-2 group-hover:text-emerald-600 transition-colors">
               {vehicle.title}
             </h4>
           </div>

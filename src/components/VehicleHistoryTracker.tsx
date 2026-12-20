@@ -66,6 +66,8 @@ interface VehicleHistoryTrackerProps {
   currency?: Currency;
   onClose?: () => void;
   className?: string;
+  /** Bouton de simulation de baisse de prix : réservé à l'administrateur. */
+  isAdmin?: boolean;
 }
 
 export const VehicleHistoryTracker: React.FC<VehicleHistoryTrackerProps> = ({
@@ -75,6 +77,7 @@ export const VehicleHistoryTracker: React.FC<VehicleHistoryTrackerProps> = ({
   currency = 'EUR',
   onClose,
   className = '',
+  isAdmin = false,
 }) => {
   const activeCurrency: Currency = (currency as Currency) || 'EUR';
   const [data, setData] = useState<MarketPerformanceData | null>(null);
@@ -429,18 +432,20 @@ export const VehicleHistoryTracker: React.FC<VehicleHistoryTrackerProps> = ({
             </button>
           </div>
 
-          <button
-            onClick={handleSimulatePriceDrop}
-            disabled={isSimulatingDrop}
-            className="bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-600 hover:to-orange-700 text-slate-600 text-xs font-bold shadow-lg transition flex items-center gap-1.5 active:scale-95 disabled:opacity-50"
-          >
-            <Zap className="w-3.5 h-3.5 fill-current" />
-            <span>Simuler une Baisse de Prix (-2 500 €)</span>
-          </button>
+          {isAdmin && (
+            <button
+              onClick={handleSimulatePriceDrop}
+              disabled={isSimulatingDrop}
+              className="bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-600 hover:to-orange-700 text-slate-600 text-xs font-bold shadow-lg transition flex items-center gap-1.5 active:scale-95 disabled:opacity-50"
+            >
+              <Zap className="w-3.5 h-3.5 fill-current" />
+              <span>Simuler une Baisse de Prix (-2 500 €)</span>
+            </button>
+          )}
         </div>
 
         {/* Simulation Feedback Alert */}
-        {simulationMessage && (
+        {isAdmin && simulationMessage && (
           <motion.div
             initial={{ opacity: 0, y: -8 }}
             animate={{ opacity: 1, y: 0 }}

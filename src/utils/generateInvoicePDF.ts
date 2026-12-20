@@ -1,4 +1,7 @@
-import jsPDF from 'jspdf';
+async function loadJsPdf(): Promise<typeof import('jspdf')> {
+  return import('jspdf');
+}
+
 import { Vehicle, Currency } from '../types';
 import { COMPANY_DETAILS, companyLabel } from '../config/company';
 import { CHECKOUT_ENABLED } from '../config/features';
@@ -14,7 +17,7 @@ export interface InvoiceBuyerDetails {
   referenceCode?: string;
 }
 
-export function generateVehicleInvoice(
+export async function generateVehicleInvoice(
   vehicle: Vehicle,
   _currency: Currency = 'EUR',
   buyerDetails?: InvoiceBuyerDetails,
@@ -23,6 +26,7 @@ export function generateVehicleInvoice(
   // produite, quel que soit l'écran appelant (y compris l'administration).
   if (!CHECKOUT_ENABLED) return;
 
+  const { default: jsPDF } = await loadJsPdf();
   const doc = new jsPDF({
     orientation: 'portrait',
     unit: 'mm',

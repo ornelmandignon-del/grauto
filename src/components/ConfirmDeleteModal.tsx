@@ -1,6 +1,7 @@
 import React from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { AlertTriangle, Trash2, X, Loader2 } from 'lucide-react';
+import { AlertTriangle, Trash2, X } from 'lucide-react';
+import { ModalActions } from './ModalActions';
 
 interface ConfirmDeleteModalProps {
   isOpen: boolean;
@@ -88,35 +89,26 @@ export const ConfirmDeleteModal: React.FC<ConfirmDeleteModalProps> = ({
             </div>
 
             {/* Action Buttons */}
-            <div className="p-5 bg-slate-50 flex items-center justify-end gap-3">
-              <button
-                type="button"
-                onClick={onClose}
-                disabled={isDeleting}
-                className="px-4 py-2.5 rounded-xl text-slate-700 hover:bg-slate-100 text-xs font-bold transition disabled:opacity-50"
-              >
-                Annuler
-              </button>
-
-              <button
-                type="button"
-                onClick={onConfirm}
-                disabled={isDeleting}
-                className="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-lg shadow-rose-600/20 transition flex items-center gap-2 disabled:opacity-50"
-              >
-                {isDeleting ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Suppression...</span>
-                  </>
-                ) : (
-                  <>
-                    <Trash2 className="w-4 h-4" />
-                    <span>Confirmer la suppression</span>
-                  </>
-                )}
-              </button>
-            </div>
+            <ModalActions
+              className="p-5 bg-slate-50"
+              actions={[
+                {
+                  key: 'cancel',
+                  label: 'Annuler',
+                  onClick: onClose,
+                  variant: 'ghost',
+                  disabled: isDeleting,
+                },
+                {
+                  key: 'confirm',
+                  label: isDeleting ? 'Suppression...' : 'Confirmer la suppression',
+                  onClick: onConfirm,
+                  variant: 'danger',
+                  icon: <Trash2 className="h-4 w-4" />,
+                  loading: isDeleting,
+                },
+              ]}
+            />
           </motion.div>
         </motion.div>
       )}

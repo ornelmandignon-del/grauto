@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { PriceAlert, AlertNotification, Vehicle, Currency } from '../types';
 import { formatPrice } from '../utils/formatters';
+import { ModalActions } from './ModalActions';
 import {
   getStoredPriceDropLogs,
   clearStoredPriceDropLogs,
@@ -45,6 +46,8 @@ interface PriceAlertsManagerModalProps {
   onOpenCreateSearchAlert: () => void;
   onSimulatePriceDrop: (vehicleId: string, dropAmount: number) => Promise<void>;
   onSimulateNewVehicleMatch: () => Promise<void>;
+  /** Simulateur de test : réservé à l'administrateur. */
+  isAdmin?: boolean;
 }
 
 export const PriceAlertsManagerModal: React.FC<PriceAlertsManagerModalProps> = ({
@@ -63,6 +66,7 @@ export const PriceAlertsManagerModal: React.FC<PriceAlertsManagerModalProps> = (
   onOpenCreateSearchAlert,
   onSimulatePriceDrop,
   onSimulateNewVehicleMatch,
+  isAdmin = false,
 }) => {
   const [activeTab, setActiveTab] = useState<'alerts' | 'notifications' | 'local_favs' | 'simulator'>('alerts');
   const [selectedSimVehicleId, setSelectedSimVehicleId] = useState<string>(vehicles[0]?.id || '');
@@ -79,6 +83,11 @@ export const PriceAlertsManagerModal: React.FC<PriceAlertsManagerModalProps> = (
   useEffect(() => {
     setLocalDropLogs(getStoredPriceDropLogs());
   }, [isOpen, activeTab]);
+
+  // Un client ne peut pas rester sur l'onglet simulateur.
+  useEffect(() => {
+    if (!isAdmin && activeTab === 'simulator') setActiveTab('alerts');
+  }, [isAdmin, activeTab]);
 
   const handleRequestPermission = async () => {
     await requestBrowserNotificationPermission();
@@ -152,7 +161,7 @@ export const PriceAlertsManagerModal: React.FC<PriceAlertsManagerModalProps> = (
             onClick={(e) => e.stopPropagation()}
           >
             {/* Header */}
-            <div className="bg-slate-900 text-white p-6 flex items-center justify-between gap-4">
+            <div className="bg-slate-900 text-white p-4 sm:p-6 flex items-center justify-between gap-4">
               <div className="flex items-center gap-3">
                 <div className="w-12 h-12 rounded-2xl bg-slate-900/20 flex items-center justify-center text-slate-400 shadow-inner">
                   <BellRing className="w-6 h-6 stroke-[2.2]" />
@@ -179,11 +188,11 @@ export const PriceAlertsManagerModal: React.FC<PriceAlertsManagerModalProps> = (
             </div>
 
             {/* Tab Switcher Bar */}
-            <div className="bg-slate-50 px-6 pt-3 flex items-center justify-between gap-4 overflow-x-auto">
+            <div className="bg-slate-50 px-4 sm:px-6 pt-3 flex items-center justify-between gap-4 overflow-x-auto">
               <div className="flex space-x-2 rtl:space-x-reverse">
                 <button
                   onClick={() => setActiveTab('alerts')}
-                  className={`px-4 py-3 text-xs font-bold transition flex items-center gap-2 ${
+                  className={`px-4 py-3 text-xs font-bold transition flex items-center gap-2 shrink-0 whitespace-nowrap ${
                     activeTab === 'alerts' ? 'text-slate-700' : 'text-slate-500 hover:text-slate-800'
                   }`}
                 >
@@ -193,7 +202,7 @@ export const PriceAlertsManagerModal: React.FC<PriceAlertsManagerModalProps> = (
 
                 <button
                   onClick={() => setActiveTab('notifications')}
-                  className={`px-4 py-3 text-xs font-bold transition flex items-center gap-2 relative ${
+                  className={`px-4 py-3 text-xs font-bold transition flex items-center gap-2 relative shrink-0 whitespace-nowrap ${
                     activeTab === 'notifications' ? 'text-slate-700' : 'text-slate-500 hover:text-slate-800'
                   }`}
                 >
@@ -204,7 +213,7 @@ export const PriceAlertsManagerModal: React.FC<PriceAlertsManagerModalProps> = (
 
                 <button
                   onClick={() => setActiveTab('local_favs')}
-                  className={`px-4 py-3 text-xs font-bold transition flex items-center gap-2 relative ${
+                  className={`px-4 py-3 text-xs font-bold transition flex items-center gap-2 relative shrink-0 whitespace-nowrap ${
                     activeTab === 'local_favs' ? 'text-slate-700' : 'text-slate-500 hover:text-slate-800'
                   }`}
                 >
@@ -215,15 +224,17 @@ export const PriceAlertsManagerModal: React.FC<PriceAlertsManagerModalProps> = (
                   )}
                 </button>
 
-                <button
-                  onClick={() => setActiveTab('simulator')}
-                  className={`px-4 py-3 text-xs font-bold transition flex items-center gap-2 ${
-                    activeTab === 'simulator' ? 'text-slate-700' : 'text-slate-500 hover:text-slate-800'
-                  }`}
-                >
-                  <Zap className="w-4 h-4 text-slate-400" />
-                  <span>Simulateur d'Alerte (Test Live)</span>
-                </button>
+                {isAdmin && (
+                  <button
+                    onClick={() => setActiveTab('simulator')}
+                    className={`px-4 py-3 text-xs font-bold transition flex items-center gap-2 shrink-0 whitespace-nowrap ${
+                      activeTab === 'simulator' ? 'text-slate-700' : 'text-slate-500 hover:text-slate-800'
+                    }`}
+                  >
+                    <Zap className="w-4 h-4 text-slate-400" />
+                    <span>Simulateur d'Alerte (Test Live)</span>
+                  </button>
+                )}
               </div>
 
               {activeTab === 'alerts' && (
@@ -241,7 +252,7 @@ export const PriceAlertsManagerModal: React.FC<PriceAlertsManagerModalProps> = (
             </div>
 
             {/* Scrollable Modal Content */}
-            <div className="flex-1 overflow-y-auto p-6 space-y-4">
+            <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4">
               {/* TAB 1: ACTIVE ALERTS */}
               {activeTab === 'alerts' && (
                 <div className="space-y-4">
@@ -319,7 +330,15 @@ export const PriceAlertsManagerModal: React.FC<PriceAlertsManagerModalProps> = (
                                       Seuil cible : ≤ {formatPrice(alert.targetPrice, currency)}
                                     </span>
                                   )}
-                                  <span>E-mail: {alert.email}</span>
+                                  <span>
+                                    Canal :{' '}
+                                    {alert.notifyMethod === 'email'
+                                      ? 'E-mail'
+                                      : alert.notifyMethod === 'app'
+                                        ? 'Application'
+                                        : 'E-mail & Application'}
+                                  </span>
+                                  {alert.notifyMethod !== 'app' && <span>E-mail: {alert.email}</span>}
                                 </div>
                               </div>
                             </div>
@@ -611,9 +630,9 @@ export const PriceAlertsManagerModal: React.FC<PriceAlertsManagerModalProps> = (
                 </div>
               )}
 
-              {/* TAB 3: LIVE ALERTS TEST SIMULATOR */}
-              {activeTab === 'simulator' && (
-                <div className="space-y-6 bg-slate-50 p-6 rounded-3xl">
+              {/* TAB 3: LIVE ALERTS TEST SIMULATOR (administrateur uniquement) */}
+              {isAdmin && activeTab === 'simulator' && (
+                <div className="space-y-6 bg-slate-50 p-4 sm:p-6 rounded-3xl">
                   <div>
                     <h3 className="text-base font-extrabold text-slate-900 flex items-center gap-2">
                       <Zap className="w-5 h-5 text-slate-400" />
@@ -668,26 +687,27 @@ export const PriceAlertsManagerModal: React.FC<PriceAlertsManagerModalProps> = (
                       </div>
                     </div>
 
-                    <div className="flex flex-col sm:flex-row gap-3 pt-2">
-                      <button
-                        type="submit"
-                        disabled={simulating}
-                        className="flex-1 bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-600 hover:to-orange-700 text-white font-bold py-3 px-4 rounded-xl shadow-md flex items-center justify-center gap-2 transition hover:scale-[1.01] active:scale-95 disabled:opacity-50"
-                      >
-                        <TrendingDown className="w-4 h-4" />
-                        <span>{simulating ? 'Traitement...' : 'Déclencher la Baisse de Prix !'}</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={handleSimulateNewMatchSubmit}
-                        disabled={simulating}
-                        className="bg-slate-800 hover:bg-slate-700 text-white font-bold py-3 px-4 rounded-xl shadow flex items-center justify-center gap-2 transition hover:scale-[1.01] active:scale-95 disabled:opacity-50 text-xs"
-                      >
-                        <Plus className="w-4 h-4 text-slate-400" />
-                        <span>Simuler Ajout Véhicule Correspondant</span>
-                      </button>
-                    </div>
+                    <ModalActions
+                      className="pt-2"
+                      actions={[
+                        {
+                          key: 'simulate-drop',
+                          label: simulating ? 'Traitement...' : 'Déclencher la Baisse de Prix !',
+                          type: 'submit',
+                          variant: 'amber',
+                          icon: <TrendingDown className="h-4 w-4" />,
+                          loading: simulating,
+                        },
+                        {
+                          key: 'simulate-match',
+                          label: 'Simuler Ajout Véhicule Correspondant',
+                          onClick: handleSimulateNewMatchSubmit,
+                          variant: 'primary',
+                          icon: <Plus className="h-4 w-4" />,
+                          disabled: simulating,
+                        },
+                      ]}
+                    />
                   </form>
                 </div>
               )}

@@ -4,13 +4,19 @@ import { X, Calculator } from 'lucide-react';
 import { Currency } from '../types';
 import { formatPrice, calculateMonthlyPayment } from '../utils/formatters';
 
-interface LoanCalculatorModalProps {
+export interface LoanCalculatorModalProps {
   isOpen: boolean;
   onClose: () => void;
   currency: Currency;
 }
 
-export const LoanCalculatorModal: React.FC<LoanCalculatorModalProps> = ({ isOpen, onClose, currency }) => {
+interface LoanCalculatorModalPropsInternal {
+  isOpen: boolean;
+  onClose: () => void;
+  currency: Currency;
+}
+
+export function LoanCalculatorModal({ isOpen, onClose, currency }: LoanCalculatorModalPropsInternal) {
   const [vehiclePrice, setVehiclePrice] = useState(35000);
   const [downPayment, setDownPayment] = useState(7000);
   const [months, setMonths] = useState(48);

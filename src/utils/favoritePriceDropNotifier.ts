@@ -1,5 +1,6 @@
 import { Vehicle, Currency } from '../types';
 import { formatPrice } from './formatters';
+import { fetchFavoritePriceState, pushFavoritePriceState } from '../services/clientState';
 
 export interface PriceDropLog {
   id: string;
@@ -24,6 +25,36 @@ export interface FavoritePriceRecord {
 const FAV_PRICES_KEY = 'grautomobile_fav_vehicle_prices_v1';
 const FAV_DROP_LOGS_KEY = 'grautomobile_fav_price_drop_logs_v1';
 const FAVORITES_SET_KEY = 'grautomobile_favorites_ids_v1';
+
+function readFavoritePriceRecords(): Record<string, FavoritePriceRecord> {
+  try {
+    const raw = localStorage.getItem(FAV_PRICES_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
+    }
+  } catch (err) {
+    console.error('Failed to parse favorite price records:', err);
+  }
+  return {};
+}
+
+let priceStatePushTimer: ReturnType<typeof setTimeout> | null = null;
+
+function schedulePriceStatePush(
+  prices?: Record<string, FavoritePriceRecord>,
+  logs?: PriceDropLog[],
+): void {
+  if (typeof window === 'undefined') return;
+  if (priceStatePushTimer) clearTimeout(priceStatePushTimer);
+  priceStatePushTimer = setTimeout(() => {
+    priceStatePushTimer = null;
+    pushFavoritePriceState({
+      prices: prices ?? readFavoritePriceRecords(),
+      logs: logs ?? getStoredPriceDropLogs(),
+    }).catch(() => {});
+  }, 500);
+}
 
 /**
  * Loads persisted favorite vehicle IDs from localStorage
@@ -80,6 +111,7 @@ export function saveStoredPriceDropLogs(logs: PriceDropLog[]): void {
   } catch (err) {
     console.error('Failed to save price drop logs to localStorage:', err);
   }
+  schedulePriceStatePush(undefined, logs);
 }
 
 /**
@@ -91,6 +123,7 @@ export function clearStoredPriceDropLogs(): void {
   } catch (err) {
     console.error('Failed to clear price drop logs:', err);
   }
+  schedulePriceStatePush(undefined, []);
 }
 
 /**
@@ -212,10 +245,56 @@ export function checkFavoritePriceDrops(
   }
 
   // If new price drops were detected, append them to localStorage price drop logs
+  let combinedLogs = existingLogs;
   if (newDropLogs.length > 0) {
-    const combinedLogs = [...newDropLogs, ...existingLogs].slice(0, 50); // Keep last 50
+    combinedLogs = [...newDropLogs, ...existingLogs].slice(0, 50); // Keep last 50
     saveStoredPriceDropLogs(combinedLogs);
   }
+  schedulePriceStatePush(priceRecords, combinedLogs);
 
   return newDropLogs;
+}
+
+/** Fusionne les prix suivis et journaux de baisse stockés côté serveur. */
+export async function hydrateFavoritePriceStateFromServer(): Promise<void> {
+  const remote = await fetchFavoritePriceState();
+  if (!remote) return;
+  const localPrices = readFavoritePriceRecords();
+  const mergedPrices: Record<string, FavoritePriceRecord> = { ...localPrices };
+  let pricesChanged = false;
+  for (const [vehicleId, record] of Object.entries(remote.prices || {})) {
+    if (!record || typeof record.vehicleId !== 'string' || typeof record.price !== 'number') continue;
+    const current = mergedPrices[vehicleId];
+    if (!current || (record.lastUpdated || 0) > (current.lastUpdated || 0)) {
+      mergedPrices[vehicleId] = record;
+      pricesChanged = true;
+    }
+  }
+  if (pricesChanged) {
+    try {
+      localStorage.setItem(FAV_PRICES_KEY, JSON.stringify(mergedPrices));
+    } catch {}
+  }
+
+  const localLogs = getStoredPriceDropLogs();
+  const seenIds = new Set(localLogs.map((log) => log.id));
+  const mergedLogs = [...localLogs];
+  let logsChanged = false;
+  for (const log of remote.logs || []) {
+    if (!log || typeof log.id !== 'string' || seenIds.has(log.id)) continue;
+    mergedLogs.push(log);
+    seenIds.add(log.id);
+    logsChanged = true;
+  }
+  mergedLogs.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+  if (mergedLogs.length > 50) mergedLogs.length = 50;
+  if (logsChanged) {
+    try {
+      localStorage.setItem(FAV_DROP_LOGS_KEY, JSON.stringify(mergedLogs));
+    } catch {}
+  }
+
+  if (pricesChanged || logsChanged) {
+    schedulePriceStatePush(mergedPrices, mergedLogs);
+  }
 }

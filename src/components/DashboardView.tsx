@@ -36,7 +36,7 @@ import { AdminBankSettings } from './AdminBankSettings';
 import { AdminReservationsList } from './AdminReservationsList';
 import { AIRecommendationsSection } from './AIRecommendationsSection';
 
-interface DashboardViewProps {
+export interface DashboardViewProps {
   role: Role;
   currency: Currency;
   vehicles: Vehicle[];
@@ -96,14 +96,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   const favoriteVehicles = vehicles.filter((v) => favoritesSet.has(v.id));
 
-  const handleGenerateInvoice = (vehicle: Vehicle) => {
+  const handleGenerateInvoice = async (vehicle: Vehicle) => {
     if (!CHECKOUT_ENABLED) {
       setPdfStatusMsg(CHECKOUT_DISABLED_MESSAGE);
       setTimeout(() => setPdfStatusMsg(null), 5000);
       return;
     }
     try {
-      generateVehicleInvoice(vehicle, currency);
+      await generateVehicleInvoice(vehicle, currency);
       setPdfStatusMsg(`Facture PDF téléchargeable générée avec succès pour ${vehicle.title} !`);
       setTimeout(() => setPdfStatusMsg(null), 5000);
     } catch (err) {
@@ -120,6 +120,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       console.error('Error generating vehicle summary PDF:', err);
     }
   };
+
+  // Défense en profondeur : la console d'administration n'existe que pour un administrateur.
+  if (role !== 'admin') return null;
 
   return (
     <div className="max-w-7xl mx-auto px-4 my-8 space-y-8">
@@ -254,7 +257,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start min-w-0">
             {/* Admin Left Sidebar / Navigation */}
             <div className="lg:col-span-3 flex flex-row lg:flex-col overflow-x-auto gap-2 pb-2 lg:pb-0 scrollbar-none shrink-0 min-w-0">
               <button
@@ -331,7 +334,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
 
             {/* Admin Main Workspace Content area */}
-            <div className="lg:col-span-9 space-y-6">
+            <div className="lg:col-span-9 min-w-0 space-y-6">
               {/* SUBTAB 1: CATALOGUE & GESTION DES ANNONCES (ADMIN ONLY) */}
               {adminSubTab === 'catalogue' && (
                 <div className="space-y-6 animate-in fade-in duration-300">
@@ -581,10 +584,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   </div>
 
                   {/* Recharts Analytics Section */}
-                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-                    <div className="lg:col-span-8 bg-white p-6 rounded-3xl space-y-4 shadow-sm">
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 min-w-0">
+                    <div className="lg:col-span-8 min-w-0 bg-white p-6 rounded-3xl space-y-4 shadow-sm">
                       <h3 className="font-extrabold text-sm text-slate-900">Évolution du Volume des Ventes (€)</h3>
-                      <div className="h-64">
+                      <div className="h-64 w-full min-w-0">
                         <ResponsiveContainer width="100%" height="100%">
                           <AreaChart data={SALES_TREND}>
                             <CartesianGrid strokeDasharray="3 3" opacity={0.1} />
@@ -597,9 +600,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       </div>
                     </div>
 
-                    <div className="lg:col-span-4 bg-white p-6 rounded-3xl space-y-4 shadow-sm">
+                    <div className="lg:col-span-4 min-w-0 bg-white p-6 rounded-3xl space-y-4 shadow-sm">
                       <h3 className="font-extrabold text-sm text-slate-900">Répartition des Catégories</h3>
-                      <div className="h-64">
+                      <div className="h-64 w-full min-w-0">
                         <ResponsiveContainer width="100%" height="100%">
                           <PieChart>
                             <Pie

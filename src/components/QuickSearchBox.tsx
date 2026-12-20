@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Search,
   MapPin,
@@ -21,6 +22,7 @@ import {
 } from 'lucide-react';
 import { VehicleFilter, Language, FuelType, TransmissionType, VehicleCondition, Vehicle, Currency } from '../types';
 import { DICTIONARY, formatPrice } from '../utils/formatters';
+import { fetchClientPreferences, pushClientPreferences } from '../services/clientState';
 
 interface QuickSearchBoxProps {
   filters: VehicleFilter;
@@ -102,6 +104,50 @@ export const QuickSearchBox: React.FC<QuickSearchBoxProps> = ({
   const searchContainerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
+  // Empêche le défilement de la page derrière le tiroir ouvert.
+  useEffect(() => {
+    if (!isSidebarOpen) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [isSidebarOpen]);
+
+  // Historique des recherches : le serveur fait foi s'il a déjà un enregistrement.
+  useEffect(() => {
+    let cancelled = false;
+    fetchClientPreferences()
+      .then((remote) => {
+        if (cancelled || !remote) return;
+        if (remote.updatedAt) {
+          const remoteSearches = Array.isArray(remote.recentSearches) ? remote.recentSearches.slice(0, 5) : [];
+          setRecentSearches(remoteSearches);
+          try {
+            if (remoteSearches.length > 0) {
+              localStorage.setItem('grauto_recent_searches', JSON.stringify(remoteSearches));
+            } else {
+              localStorage.removeItem('grauto_recent_searches');
+            }
+          } catch {}
+          return;
+        }
+        try {
+          const saved = localStorage.getItem('grauto_recent_searches');
+          if (saved) {
+            const parsed = JSON.parse(saved);
+            if (Array.isArray(parsed) && parsed.length > 0) {
+              void pushClientPreferences({ recentSearches: parsed.slice(0, 5) }).catch(() => {});
+            }
+          }
+        } catch {}
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   // Close dropdown on click outside
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -125,6 +171,7 @@ export const QuickSearchBox: React.FC<QuickSearchBoxProps> = ({
       } catch (err) {
         console.error('Error saving recent searches:', err);
       }
+      void pushClientPreferences({ recentSearches: updated }).catch(() => {});
       return updated;
     });
   };
@@ -138,6 +185,7 @@ export const QuickSearchBox: React.FC<QuickSearchBoxProps> = ({
       } catch (err) {
         console.error('Error updating recent searches:', err);
       }
+      void pushClientPreferences({ recentSearches: updated }).catch(() => {});
       return updated;
     });
   };
@@ -148,6 +196,7 @@ export const QuickSearchBox: React.FC<QuickSearchBoxProps> = ({
     try {
       localStorage.removeItem('grauto_recent_searches');
     } catch {}
+    void pushClientPreferences({ recentSearches: [] }).catch(() => {});
   };
 
   const cleanQuery = (filters.searchQuery || '').trim().toLowerCase();
@@ -419,14 +468,15 @@ export const QuickSearchBox: React.FC<QuickSearchBoxProps> = ({
     <>
       {/* Main Search Bar Container */}
       <div
+        id="quick-search-box"
         ref={searchContainerRef}
-        className="relative z-30 -mt-12 sm:-mt-16 md:-mt-20 mb-8 max-w-4xl mx-4 sm:mx-auto bg-white rounded-3xl shadow-[0_12px_36px_rgba(0,0,0,0.08)] p-4 sm:p-6 transition-colors"
+        className="relative z-30 scroll-mt-24 mt-4 md:-mt-20 mb-8 max-w-4xl mx-4 sm:mx-auto bg-white rounded-3xl shadow-[0_12px_36px_rgba(0,0,0,0.08)] p-4 sm:p-6 transition-colors"
       >
         {/* Top Search Input & Filter Button Row */}
-        <div className="flex flex-col md:flex-row items-center gap-3">
+        <div className="flex items-center gap-2 md:gap-3">
           {/* Main Search Keyword Field with Auto-Completion */}
-          <div className="relative flex-1 w-full">
-            <Search className="w-4 h-4 absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+          <div className="relative min-w-0 flex-1">
+            <Search className="w-4 h-4 absolute left-3 md:left-4 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
             <input
               ref={inputRef}
               type="text"
@@ -441,7 +491,7 @@ export const QuickSearchBox: React.FC<QuickSearchBoxProps> = ({
                 setHighlightedIndex(-1);
               }}
               onKeyDown={handleKeyDown}
-              className="w-full pl-11 pr-10 py-3.5 bg-slate-50 rounded-2xl text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:ring-2 focus:ring-slate-900 focus:bg-white outline-none transition"
+              className="w-full pl-9 pr-9 py-3 md:pl-11 md:pr-10 md:py-3.5 bg-slate-50 rounded-xl md:rounded-2xl text-[13px] md:text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:ring-2 focus:ring-slate-900 focus:bg-white outline-none transition"
               autoComplete="off"
             />
             {filters.searchQuery && (
@@ -451,7 +501,7 @@ export const QuickSearchBox: React.FC<QuickSearchBoxProps> = ({
                   setFilters((prev) => ({ ...prev, searchQuery: '' }));
                   inputRef.current?.focus();
                 }}
-                className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1 rounded-full hover:bg-slate-200/60 transition"
+                className="absolute right-2 md:right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1 rounded-full hover:bg-slate-200/60 transition"
                 title="Effacer la recherche"
               >
                 <X className="w-4 h-4" />
@@ -464,7 +514,7 @@ export const QuickSearchBox: React.FC<QuickSearchBoxProps> = ({
             {isDropdownOpen && (
               <div
                 id="search-autocomplete-dropdown"
-                className="absolute left-0 right-0 top-full mt-2 bg-white rounded-2xl shadow-2xl z-50 overflow-hidden max-h-[460px] overflow-y-auto animate-in fade-in slide-in-from-top-2 duration-150"
+                className="absolute left-0 top-full mt-2 w-[calc(100vw-4rem)] max-w-[calc(100vw-4rem)] md:right-0 md:w-auto md:max-w-none bg-white rounded-2xl shadow-2xl z-50 overflow-hidden max-h-[460px] overflow-y-auto animate-in fade-in slide-in-from-top-2 duration-150"
               >
                 {/* 1. STATE: USER HAS TYPED SOMETHING (cleanQuery > 0) */}
                 {cleanQuery.length > 0 ? (
@@ -748,12 +798,13 @@ export const QuickSearchBox: React.FC<QuickSearchBoxProps> = ({
           </div>
 
           {/* Action Buttons: Filter Sidebar Trigger & Search Button */}
-          <div className="flex items-center gap-2.5 w-full md:w-auto shrink-0">
+          <div className="flex items-center gap-2 md:gap-2.5 shrink-0">
             {/* Filter Toggle Button (opens Right-to-Left Sidebar) */}
             <button
               type="button"
               onClick={() => setIsSidebarOpen(true)}
-              className="flex-1 md:flex-none flex items-center justify-center gap-2 bg-slate-100 hover:bg-slate-200 text-slate-800 font-medium text-sm px-4 py-3 rounded-2xl transition active:scale-98 group"
+              aria-label="Filtrer"
+              className="flex-none flex items-center justify-center gap-2 bg-slate-100 hover:bg-slate-200 text-slate-800 font-medium text-xs md:text-sm px-3 md:px-4 py-3 rounded-xl md:rounded-2xl transition active:scale-98 group whitespace-nowrap"
             >
               <SlidersHorizontal className="w-4 h-4 text-slate-700 group-hover:rotate-90 transition-transform duration-200" />
               <span>Filtrer</span>
@@ -770,7 +821,8 @@ export const QuickSearchBox: React.FC<QuickSearchBoxProps> = ({
                 setIsDropdownOpen(false);
                 onSearch();
               }}
-              className="flex-1 md:flex-none bg-slate-900 hover:bg-slate-800 text-white font-medium text-sm px-6 py-3 rounded-2xl shadow-xs flex items-center justify-center gap-2 transition hover:scale-[1.01] active:scale-98"
+              aria-label={dict.searchBtn}
+              className="hidden md:flex bg-slate-900 hover:bg-slate-800 text-white font-medium text-sm px-6 py-3 rounded-2xl shadow-xs items-center justify-center gap-2 transition hover:scale-[1.01] active:scale-98"
             >
               <Search className="w-4 h-4 stroke-[2]" />
               <span>{dict.searchBtn}</span>
@@ -780,7 +832,7 @@ export const QuickSearchBox: React.FC<QuickSearchBoxProps> = ({
 
         {/* Selected Categories Quick Chips (if any selected via sidebar) */}
         {selectedCategoriesArray.length > 0 && (
-          <div className="flex flex-wrap items-center gap-2 mt-4 pt-3">
+          <div className="hidden md:flex flex-wrap items-center gap-2 mt-4 pt-3">
             <span className="text-xs font-normal text-slate-500 flex items-center gap-1">
               <Filter className="w-3.5 h-3.5 text-slate-400" /> Catégories filtrées :
             </span>
@@ -808,7 +860,7 @@ export const QuickSearchBox: React.FC<QuickSearchBoxProps> = ({
         )}
 
         {/* Quick Tabs & Summary Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-3.5 mt-3.5">
+        <div className="hidden md:flex flex-wrap items-center justify-between gap-3 pt-3.5 mt-3.5">
           {/* Condition Pills */}
           <div className="flex items-center space-x-1 sm:space-x-1.5 rtl:space-x-reverse overflow-x-auto py-1">
             <button
@@ -865,22 +917,23 @@ export const QuickSearchBox: React.FC<QuickSearchBoxProps> = ({
       {/* RIGHT-TO-LEFT SIDEBAR DRAWER (Smooth Animation) */}
       {/* ========================================================= */}
 
-      {/* Backdrop Overlay */}
-      <div
-        onClick={() => setIsSidebarOpen(false)}
-        className={`fixed inset-0 bg-slate-950/40 backdrop-blur-xs z-50 transition-opacity duration-300 ${
-          isSidebarOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
-        }`}
-      />
+      {/* Backdrop et tiroir rendus dans un portail : position fixe par rapport au viewport,
+          même si un ancêtre possède un transform (animation de <main>). */}
+      {createPortal(
+        <>
+          {/* Backdrop Overlay */}
+          <div
+            onClick={() => setIsSidebarOpen(false)}
+            className={`fixed inset-0 bg-slate-950/40 backdrop-blur-xs z-50 transition-opacity duration-300 ${
+              isSidebarOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+            }`}
+          />
 
-      {/* Right Slide-in Panel */}
-      <div
-        className={`fixed inset-y-0 right-0 z-50 w-full sm:w-[440px] max-w-full bg-white shadow-xl flex flex-col transform transition-transform duration-300 ease-in-out ${
-          isSidebarOpen ? 'translate-x-0' : 'translate-x-full'
-        }`}
-      >
-        {/* Sidebar Header */}
-        <div className="px-5 py-4 flex items-center justify-between gap-4 bg-slate-50/70 backdrop-blur-md">
+          {/* Right Slide-in Panel (rendered only when open so the closed drawer does not widen the page) */}
+          {isSidebarOpen && (
+            <div className="fixed inset-y-0 right-0 z-50 flex h-[100dvh] max-h-[100dvh] w-full max-w-full flex-col overflow-hidden bg-white shadow-xl animate-in slide-in-from-right duration-300 sm:w-[440px]">
+              {/* Sidebar Header */}
+              <div className="flex shrink-0 items-center justify-between gap-4 bg-slate-50/70 px-5 py-4 backdrop-blur-md">
           <div className="flex items-center gap-3">
             <div className="p-2 bg-slate-100 text-slate-900 rounded-xl">
               <SlidersHorizontal className="w-4 h-4" />
@@ -909,7 +962,7 @@ export const QuickSearchBox: React.FC<QuickSearchBoxProps> = ({
         </div>
 
         {/* Sidebar Body (Scrollable Filters) */}
-        <div className="flex-1 overflow-y-auto p-5 space-y-6">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-5 space-y-6">
           {/* SECTION: CATEGORIES LIST WITH CHECKBOXES AND COUNTS */}
           <div className="space-y-2.5">
             <div className="flex items-center justify-between">
@@ -1128,7 +1181,7 @@ export const QuickSearchBox: React.FC<QuickSearchBoxProps> = ({
         </div>
 
         {/* Sidebar Footer */}
-        <div className="p-4 bg-white space-y-2">
+        <div className="shrink-0 bg-white p-4 space-y-2">
           <button
             type="button"
             onClick={handleApplyAndClose}
@@ -1139,7 +1192,11 @@ export const QuickSearchBox: React.FC<QuickSearchBoxProps> = ({
             <ChevronRight className="w-3.5 h-3.5 ml-auto" />
           </button>
         </div>
-      </div>
+            </div>
+          )}
+        </>,
+        document.body,
+      )}
     </>
   );
 };

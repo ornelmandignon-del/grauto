@@ -42,6 +42,8 @@ const ADMIN_ROUTES = [
   ['DELETE', '/api/categories/cat-1'],
   ['GET', '/api/stats/seller'],
   ['GET', '/api/stats/admin'],
+  ['GET', '/api/4x/bank-details'],
+  ['POST', '/api/ai/pitch'],
 ];
 
 function freeLoopbackPort() {

@@ -1,4 +1,11 @@
 import { COMPANY_DETAILS } from '../config/company';
+import {
+  fetchBankDetailsFromServer,
+  saveBankDetailsToServer,
+  fetch4xOrdersFromServer,
+  create4xOrderOnServer,
+  patch4xOrderOnServer,
+} from '../services/clientState';
 
 export interface BankDetails {
   accountHolder: string;
@@ -98,6 +105,18 @@ export function saveAdminBankDetails(details: BankDetails): void {
   } catch (err) {
     console.error('Error saving bank details:', err);
   }
+  void saveBankDetailsToServer(details).catch(() => {});
+}
+
+/** Charge les coordonnées bancaires depuis le serveur et met à jour le cache local. */
+export async function loadAdminBankDetailsFromServer(): Promise<BankDetails | null> {
+  const remote = await fetchBankDetailsFromServer();
+  if (!remote) return null;
+  const details: BankDetails = { ...EMPTY_BANK_DETAILS, ...remote };
+  try {
+    localStorage.setItem(BANK_DETAILS_KEY, JSON.stringify(details));
+  } catch {}
+  return details;
 }
 
 export function calculate4xSchedule(totalPriceEUR: number): InstallmentSchedule {
@@ -195,11 +214,23 @@ export function save4xOrder(order: Order4x): void {
   } catch (err) {
     console.error('Error saving 4x order:', err);
   }
+  void create4xOrderOnServer(order).catch(() => {});
+}
+
+/** Charge les commandes 4x depuis le serveur (admin) et met à jour le cache local. */
+export async function load4xOrdersFromServer(): Promise<Order4x[] | null> {
+  const remote = await fetch4xOrdersFromServer();
+  if (!remote) return null;
+  try {
+    localStorage.setItem(ORDERS_4X_KEY, JSON.stringify(remote));
+  } catch {}
+  return remote;
 }
 
 export function update4xOrderStatus(orderId: string, newStatus: Order4x['status']): void {
   try {
     const orders = getAll4xOrders();
+    let changedTranches: TrancheDetail[] | undefined;
     const updated = orders.map((o) => {
       if (o.id === orderId) {
         // If status changes to deposit_validated, mark 1st tranche as paid
@@ -210,11 +241,15 @@ export function update4xOrderStatus(orderId: string, newStatus: Order4x['status'
         if (newStatus === 'completed') {
           tranches.forEach((t) => (t.status = 'paid'));
         }
+        changedTranches = tranches;
         return { ...o, status: newStatus, tranches };
       }
       return o;
     });
     localStorage.setItem(ORDERS_4X_KEY, JSON.stringify(updated));
+    if (changedTranches) {
+      void patch4xOrderOnServer(orderId, { status: newStatus, tranches: changedTranches }).catch(() => {});
+    }
   } catch (err) {
     console.error('Error updating 4x order status:', err);
   }
@@ -230,6 +265,7 @@ export function update4xOrderFields(orderId: string, fields: Partial<Order4x>): 
       return o;
     });
     localStorage.setItem(ORDERS_4X_KEY, JSON.stringify(updated));
+    void patch4xOrderOnServer(orderId, fields).catch(() => {});
   } catch (err) {
     console.error('Error updating 4x order fields:', err);
   }

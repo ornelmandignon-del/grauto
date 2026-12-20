@@ -51,6 +51,7 @@ interface VehicleDetailModalProps {
   onOpenReport: (vehicle: Vehicle) => void;
   onOpenCreateAlert?: (vehicle: Vehicle) => void;
   onDeleteVehicle?: (vehicle: Vehicle) => void;
+  isAdmin?: boolean;
   onOpenPayment4x?: (vehicle: Vehicle) => void;
   onOpenAIChat?: (vehicle: Vehicle) => void;
   similarVehicles: Vehicle[];
@@ -69,6 +70,7 @@ export const VehicleDetailModal: React.FC<VehicleDetailModalProps> = ({
   onOpenReport,
   onOpenCreateAlert,
   onDeleteVehicle,
+  isAdmin = false,
   onOpenPayment4x,
   onOpenAIChat,
   similarVehicles,
@@ -174,7 +176,7 @@ export const VehicleDetailModal: React.FC<VehicleDetailModalProps> = ({
             onClick={(e) => e.stopPropagation()}
           >
             {/* Sticky Header Bar */}
-            <div className="sticky top-0 z-20 bg-white/95 backdrop-blur-md px-4 sm:px-6 py-3.5 sm:py-4 flex items-center justify-between gap-3 relative">
+            <div className="sticky top-0 z-20 bg-white/95 backdrop-blur-md px-4 sm:px-6 py-3 sm:py-4 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 relative">
               {shareSuccess && (
                 <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 bg-slate-900 text-white text-xs font-bold px-4 py-2 rounded-xl shadow-xl flex items-center gap-2 animate-in fade-in duration-200 z-50">
                   <CheckCircle2 className="w-4 h-4 text-slate-400" />
@@ -182,7 +184,7 @@ export const VehicleDetailModal: React.FC<VehicleDetailModalProps> = ({
                 </div>
               )}
 
-              <div className="min-w-0 flex-1">
+              <div className="min-w-0 flex-1 basis-full sm:basis-auto">
                 <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
                   <span className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">
                     {vehicle.specs.brand} • {vehicle.category}
@@ -211,11 +213,11 @@ export const VehicleDetailModal: React.FC<VehicleDetailModalProps> = ({
                       </span>
                     ))}
                 </div>
-                <h2 className="text-base sm:text-xl font-bold text-slate-950 truncate mt-0.5">{vehicle.title}</h2>
+                <h2 className="text-base sm:text-xl font-bold text-slate-950 line-clamp-2 leading-snug mt-0.5">{vehicle.title}</h2>
               </div>
 
               {/* Action Buttons Right Header */}
-              <div className="flex items-center space-x-1.5 sm:space-x-2 rtl:space-x-reverse shrink-0">
+              <div className="ml-auto flex items-center space-x-1.5 sm:space-x-2 rtl:space-x-reverse shrink-0">
                 {onOpenCreateAlert && (
                   <button
                     onClick={() => onOpenCreateAlert(vehicle)}
@@ -969,6 +971,7 @@ export const VehicleDetailModal: React.FC<VehicleDetailModalProps> = ({
                           vehicleTitle={vehicle.title}
                           currentPrice={vehicle.price}
                           currency={currency}
+                          isAdmin={isAdmin}
                         />
                       )}
                     </div>

@@ -116,11 +116,11 @@ export const CompareModal: React.FC<CompareModalProps> = ({
                 </div>
               </div>
 
-              <div className="flex items-center gap-2 sm:gap-3 self-end sm:self-auto">
+              <div className="flex w-full flex-wrap items-center justify-end gap-2 self-end sm:w-auto sm:gap-3 sm:self-auto">
                 {/* Highlight Differences Toggle */}
                 <button
                   onClick={() => setHighlightDifferences(!highlightDifferences)}
-                  className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition ${
+                  className={`flex items-center gap-2 whitespace-nowrap px-3.5 py-2 rounded-xl text-xs font-medium transition ${
                     highlightDifferences ? 'bg-emerald-500/10 text-emerald-600' : 'bg-slate-100 text-slate-600'
                   }`}
                 >
@@ -132,7 +132,7 @@ export const CompareModal: React.FC<CompareModalProps> = ({
                 {vehicles.length < 4 && (
                   <button
                     onClick={() => setShowAddPicker(true)}
-                    className="flex items-center gap-1.5 bg-slate-900 hover:bg-slate-900 text-white text-xs font-bold px-3.5 py-2 rounded-xl shadow-md transition"
+                    className="flex items-center gap-1.5 whitespace-nowrap bg-slate-900 hover:bg-slate-900 text-white text-xs font-medium px-3.5 py-2 rounded-xl shadow-md transition"
                   >
                     <Plus className="w-4 h-4" />
                     Ajouter (1 à 4)

@@ -16,6 +16,7 @@ import {
   Scale,
   Bell,
   Cloud,
+  HelpCircle,
 } from 'lucide-react';
 import { Currency, Language, Role } from '../types';
 import { CURRENCY_RATES, DICTIONARY } from '../utils/formatters';
@@ -44,7 +45,8 @@ interface HeaderProps {
   onOpenFeedback?: () => void;
   onOpenAccount?: () => void;
   onNavigateHome: () => void;
-  onOpenDashboard: () => void;
+  onOpenFAQ?: () => void;
+  onOpenDashboard?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -68,6 +70,7 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenFeedback,
   onOpenAccount,
   onNavigateHome,
+  onOpenFAQ,
   onOpenDashboard,
 }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -111,14 +114,14 @@ export const Header: React.FC<HeaderProps> = ({
             </select>
           </div>
 
-          {/* Active Mode Indicator in Header */}
-          <div className="flex items-center gap-1.5 bg-white px-2.5 py-0.5 rounded-md text-slate-700 text-[11px] font-normal shadow-xs">
-            <ShieldCheck className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-            <span className="hidden sm:inline text-slate-400 font-light">Espace :</span>
-            <span className="font-medium text-slate-900 capitalize">
-              {activeRole === 'admin' ? dict.adminRole : dict.buyerRole}
-            </span>
-          </div>
+          {/* Indicateur d'espace : visible uniquement par l'administrateur */}
+          {activeRole === 'admin' && (
+            <div className="flex items-center gap-1.5 bg-white px-2.5 py-0.5 rounded-md text-slate-700 text-[11px] font-normal shadow-xs">
+              <ShieldCheck className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+              <span className="hidden sm:inline text-slate-400 font-light">Espace :</span>
+              <span className="font-medium text-slate-900 capitalize">{dict.adminRole}</span>
+            </div>
+          )}
 
           {/* Quick Feedback Button in Header */}
           {onOpenFeedback && (
@@ -156,11 +159,11 @@ export const Header: React.FC<HeaderProps> = ({
           {/* Brand Logo */}
           <button
             onClick={onNavigateHome}
-            className="flex items-center gap-2.5 group text-left focus:outline-none shrink"
+            className="flex items-center gap-2.5 group text-left focus:outline-none shrink min-w-0"
           >
             <BrandLogo size="md" variant="adaptive" />
             <div className="min-w-0">
-              <div className="flex items-center gap-1 sm:gap-1.5 flex-nowrap">
+              <div className="flex items-center gap-1 sm:gap-1.5 flex-nowrap min-w-0">
                 <span className="text-base xs:text-lg sm:text-xl font-semibold tracking-tight text-slate-900 font-sans truncate">
                   GRAU<span className="text-slate-900 font-normal">TOMOBILE</span>
                 </span>
@@ -182,6 +185,16 @@ export const Header: React.FC<HeaderProps> = ({
             >
               {dict.allVehicles}
             </button>
+
+            {onOpenFAQ && (
+              <button
+                onClick={onOpenFAQ}
+                className="flex items-center gap-1.5 px-3 py-1.5 text-slate-600 hover:text-slate-900 rounded-lg hover:bg-slate-50 transition whitespace-nowrap"
+              >
+                <HelpCircle className="w-3.5 h-3.5 text-slate-500" />
+                <span>FAQ</span>
+              </button>
+            )}
 
             <button
               onClick={onOpenLoanCalc}
@@ -257,14 +270,16 @@ export const Header: React.FC<HeaderProps> = ({
               </button>
             )}
 
-            {/* Dashboard Shortcut */}
-            <button
-              onClick={onOpenDashboard}
-              className="hidden sm:inline-flex p-2 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition items-center justify-center"
-              title={dict.dashboard}
-            >
-              <User className="w-4.5 h-4.5" />
-            </button>
+            {/* Dashboard Shortcut (administrateur uniquement) */}
+            {onOpenDashboard && activeRole === 'admin' && (
+              <button
+                onClick={onOpenDashboard}
+                className="hidden sm:inline-flex p-2 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition items-center justify-center"
+                title={dict.dashboard}
+              >
+                <User className="w-4.5 h-4.5" />
+              </button>
+            )}
 
             {/* Create listing button (Only accessible to Admin) */}
             {activeRole === 'admin' && (
@@ -278,10 +293,29 @@ export const Header: React.FC<HeaderProps> = ({
               </button>
             )}
 
-            {/* Mobile Hamburger Toggle (< 1280px / xl) */}
+            {/* Sélecteur de langue compact sur téléphone */}
+            <div className="sm:hidden relative flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 notranslate">
+              <Globe className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              <span className="uppercase">{language}</span>
+              <select
+                value={language}
+                onChange={(e) => setLanguage(e.target.value as Language)}
+                aria-label="Langue du site"
+                title="Langue du site"
+                className="absolute inset-0 opacity-0 cursor-pointer notranslate"
+              >
+                {SUPPORTED_LANGUAGES.map((lang) => (
+                  <option key={lang.code} value={lang.code}>
+                    {lang.label} ({lang.name})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Mobile Hamburger Toggle (téléphone et tablette) */}
             <button
               onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-              className="p-1.5 sm:p-2 xl:hidden text-slate-700 hover:bg-slate-100 rounded-lg flex items-center justify-center shrink-0"
+              className="flex xl:hidden p-2 text-slate-700 hover:bg-slate-100 rounded-lg items-center justify-center shrink-0"
               aria-label="Menu "
             >
               {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
@@ -306,6 +340,19 @@ export const Header: React.FC<HeaderProps> = ({
               <Car className="w-4 h-4 text-slate-400" />
               <span>{dict.allVehicles}</span>
             </button>
+
+            {onOpenFAQ && (
+              <button
+                onClick={() => {
+                  onOpenFAQ();
+                  setMobileMenuOpen(false);
+                }}
+                className="w-full text-left py-2 px-3 text-slate-700 font-normal hover:bg-slate-50 rounded-xl flex items-center gap-2.5 transition text-xs"
+              >
+                <HelpCircle className="w-4 h-4 text-slate-400" />
+                <span>FAQ — Questions fréquentes</span>
+              </button>
+            )}
 
             <button
               onClick={() => {
@@ -418,21 +465,23 @@ export const Header: React.FC<HeaderProps> = ({
               </button>
             )}
 
-            <button
-              onClick={() => {
-                onOpenDashboard();
-                setMobileMenuOpen(false);
-              }}
-              className="w-full text-left py-2 px-3 text-slate-700 font-normal hover:bg-slate-50 rounded-xl flex items-center justify-between gap-2.5 transition text-xs"
-            >
-              <div className="flex items-center gap-2.5">
-                <User className="w-4 h-4 text-slate-400" />
-                <span>{dict.dashboard}</span>
-              </div>
-              <span className="bg-slate-100 text-slate-600 text-[10px] font-medium px-2 py-0.5 rounded-md uppercase">
-                {activeRole}
-              </span>
-            </button>
+            {onOpenDashboard && activeRole === 'admin' && (
+              <button
+                onClick={() => {
+                  onOpenDashboard();
+                  setMobileMenuOpen(false);
+                }}
+                className="w-full text-left py-2 px-3 text-slate-700 font-normal hover:bg-slate-50 rounded-xl flex items-center justify-between gap-2.5 transition text-xs"
+              >
+                <div className="flex items-center gap-2.5">
+                  <User className="w-4 h-4 text-slate-400" />
+                  <span>{dict.dashboard}</span>
+                </div>
+                <span className="bg-slate-100 text-slate-600 text-[10px] font-medium px-2 py-0.5 rounded-md uppercase">
+                  {activeRole}
+                </span>
+              </button>
+            )}
 
             {onOpenFeedback && (
               <button

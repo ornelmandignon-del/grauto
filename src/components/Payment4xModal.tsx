@@ -19,9 +19,11 @@ import {
 import { Vehicle, Currency } from '../types';
 import { formatPrice } from '../utils/formatters';
 import { calculate4xSchedule, getAdminBankDetails, save4xOrder, Order4x, BankDetails } from '../utils/payment4x';
+import { fetchActiveUser4x, pushActiveUser4x } from '../services/clientState';
 import { CHECKOUT_DISABLED_MESSAGE, CHECKOUT_DISABLED_TITLE, CHECKOUT_ENABLED } from '../config/features';
-
-interface Payment4xModalProps {
+import { ModalActions } from './ModalActions';
+// Payment4xModal.types (définition inline, les imports externes lisent cette interface)
+export interface Payment4xModalProps {
   vehicle: Vehicle | null;
   currency: Currency;
   isOpen: boolean;
@@ -29,7 +31,12 @@ interface Payment4xModalProps {
   onOrderCreated?: (order: Order4x) => void;
 }
 
-export const Payment4xModal: React.FC<Payment4xModalProps> = ({
+// wrapper nommé pour le lazy import
+export const Payment4xModal: React.FC<Payment4xModalProps> = (props) => (
+  <Payment4xModalImpl {...props} />
+)
+
+const Payment4xModalImpl: React.FC<Payment4xModalProps> = ({
   vehicle,
   currency,
   isOpen,
@@ -78,22 +85,43 @@ export const Payment4xModal: React.FC<Payment4xModalProps> = ({
   // Created order ref
   const [createdOrder, setCreatedOrder] = useState<Order4x | null>(null);
 
-  // Check if active user already exists on mount/open
+  // Check if active user already exists on mount/open (cache local + serveur)
   useEffect(() => {
-    if (isOpen) {
-      const storedUser = localStorage.getItem('grautomobile_active_user');
-      if (storedUser) {
-        try {
-          const parsed = JSON.parse(storedUser);
-          setBuyerName(parsed.name || '');
-          setBuyerEmail(parsed.email || '');
-          setBuyerPhone(parsed.phone || '');
-          setBuyerAddress(parsed.address || '');
-        } catch (e) {
-          console.error('Error parsing active user', e);
-        }
+    // Parcours 4x désactivé : aucune donnée d'inscription n'est lue ni envoyée.
+    if (!isOpen || !CHECKOUT_ENABLED) return;
+    let cancelled = false;
+    const applyUser = (user: { name?: string; email?: string; phone?: string; address?: string }) => {
+      setBuyerName(user.name || '');
+      setBuyerEmail(user.email || '');
+      setBuyerPhone(user.phone || '');
+      setBuyerAddress(user.address || '');
+    };
+    const storedUser = localStorage.getItem('grautomobile_active_user');
+    if (storedUser) {
+      try {
+        applyUser(JSON.parse(storedUser));
+      } catch (e) {
+        console.error('Error parsing active user', e);
       }
     }
+    fetchActiveUser4x()
+      .then((remote) => {
+        if (cancelled || !remote) return;
+        const userObj = {
+          name: remote.name || '',
+          email: remote.email || '',
+          phone: remote.phone || '',
+          address: remote.address || '',
+        };
+        try {
+          localStorage.setItem('grautomobile_active_user', JSON.stringify(userObj));
+        } catch {}
+        applyUser(userObj);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, [isOpen]);
 
   if (!vehicle) return null;
@@ -200,6 +228,7 @@ export const Payment4xModal: React.FC<Payment4xModalProps> = ({
     };
 
     localStorage.setItem('grautomobile_active_user', JSON.stringify(userObj));
+    void pushActiveUser4x(userObj).catch(() => {});
 
     // Autofill form inputs
     setBuyerName(regName);
@@ -539,22 +568,24 @@ export const Payment4xModal: React.FC<Payment4xModalProps> = ({
                       />
                     </div>
 
-                    <div className="pt-2 flex gap-3">
-                      <button
-                        type="button"
-                        onClick={() => setStep('details')}
-                        className="w-1/3 bg-slate-100 text-slate-700 font-bold text-xs py-3 rounded-xl hover:bg-slate-200"
-                      >
-                        Retour
-                      </button>
-                      <button
-                        type="submit"
-                        className="w-2/3 bg-slate-900 hover:bg-slate-800 text-white font-extrabold text-xs py-3 rounded-xl shadow-lg shadow-slate-900/25 flex items-center justify-center gap-1.5"
-                      >
-                        <ShieldCheck className="w-4 h-4" />
-                        <span>S'inscrire et continuer</span>
-                      </button>
-                    </div>
+                    <ModalActions
+                      className="pt-2"
+                      actions={[
+                        {
+                          key: 'back',
+                          label: 'Retour',
+                          onClick: () => setStep('details'),
+                          variant: 'secondary',
+                        },
+                        {
+                          key: 'register',
+                          label: "S'inscrire et continuer",
+                          type: 'submit',
+                          variant: 'primary',
+                          icon: <ShieldCheck className="h-4 w-4" />,
+                        },
+                      ]}
+                    />
                   </form>
                 </motion.div>
               )}
@@ -895,23 +926,24 @@ export const Payment4xModal: React.FC<Payment4xModalProps> = ({
                   </div>
 
                   {/* Submission buttons */}
-                  <div className="pt-2 flex gap-3">
-                    <button
-                      type="button"
-                      onClick={() => setStep('details')}
-                      className="w-1/3 bg-slate-100 text-slate-700 font-bold text-xs py-3.5 rounded-xl hover:bg-slate-200 transition"
-                    >
-                      Retour
-                    </button>
-
-                    <button
-                      type="submit"
-                      className="w-2/3 bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs py-3.5 rounded-xl shadow-xs flex items-center justify-center gap-2 transition"
-                    >
-                      <CheckCircle2 className="w-4 h-4 text-slate-400" />
-                      <span>Valider mon Dossier 4X</span>
-                    </button>
-                  </div>
+                  <ModalActions
+                    className="pt-2"
+                    actions={[
+                      {
+                        key: 'back',
+                        label: 'Retour',
+                        onClick: () => setStep('details'),
+                        variant: 'secondary',
+                      },
+                      {
+                        key: 'submit',
+                        label: 'Valider mon Dossier 4X',
+                        type: 'submit',
+                        variant: 'primary',
+                        icon: <CheckCircle2 className="h-4 w-4" />,
+                      },
+                    ]}
+                  />
                 </form>
               )}
 

@@ -1,4 +1,7 @@
-import jsPDF from 'jspdf';
+async function loadJsPdf(): Promise<typeof import('jspdf')> {
+  return import('jspdf');
+}
+
 import { Vehicle, Currency } from '../types';
 import { formatPrice } from './formatters';
 
@@ -33,6 +36,7 @@ async function loadImageAsBase64(url: string): Promise<string | null> {
 }
 
 export async function generateVehicleSummaryPDF(vehicle: Vehicle, currency: Currency = 'EUR') {
+  const { default: jsPDF } = await loadJsPdf();
   const doc = new jsPDF({
     orientation: 'portrait',
     unit: 'mm',
@@ -46,7 +50,6 @@ export async function generateVehicleSummaryPDF(vehicle: Vehicle, currency: Curr
   const powerStr = vehicle.specs?.powerHP ? `${vehicle.specs.powerHP} ch` : 'N/C';
   const warrantyStr = `${vehicle.specs?.warrantyMonths || 12} mois`;
   const formattedPrice = formatPrice(vehicle.price, currency);
-  const deposit4x = formatPrice(Math.round(vehicle.price * 0.3), currency);
 
   // --- HEADER BANNER ---
   doc.setFillColor(15, 23, 42); // slate-900
@@ -103,11 +106,7 @@ export async function generateVehicleSummaryPDF(vehicle: Vehicle, currency: Curr
   doc.setTextColor(255, 255, 255);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(12);
-  doc.text(formattedPrice, 162, 47, { align: 'center' });
-
-  doc.setFontSize(7);
-  doc.setFont('helvetica', 'normal');
-  doc.text(`Ou dès ${deposit4x} en 4x sans frais`, 162, 52, { align: 'center' });
+  doc.text(formattedPrice, 162, 50, { align: 'center' });
 
   // --- MAIN PHOTO & HIGHLIGHTS GRID ---
   let currentY = 64;
@@ -328,8 +327,7 @@ export async function generateVehicleSummaryPDF(vehicle: Vehicle, currency: Curr
   doc.setFontSize(7);
   doc.setFont('helvetica', 'normal');
   doc.setTextColor(15, 118, 110);
-  doc.text('• Contrôle 110 Points de Sécurité', 130, currentY + 15);
-  doc.text('• Éligible au Paiement 4X Sans Frais', 130, currentY + 19);
+  doc.text('• Contrôle 110 Points de Sécurité', 130, currentY + 17);
 
   // --- FOOTER LEGAL ---
   const footerY = 282;
@@ -345,7 +343,7 @@ export async function generateVehicleSummaryPDF(vehicle: Vehicle, currency: Curr
     footerY + 6,
   );
   doc.text(
-    'Pour réserver ce véhicule, contactez le vendeur ou utilisez le paiement 4X sécurisé sur GRAUTOMOBILE.',
+    'Pour réserver ce véhicule, contactez le vendeur partenaire via GRAUTOMOBILE.',
     14,
     footerY + 10,
   );

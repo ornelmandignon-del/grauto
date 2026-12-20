@@ -11,8 +11,10 @@ import {
   Check,
   ShieldCheck,
   AlertCircle,
+  Download,
 } from 'lucide-react';
 import { authClient, useAccountSession, requestPasswordResetEmail, resendVerificationEmail } from '../lib/authClient';
+import { canInstallPwa, isPwaStandalone, promptPwaInstall, subscribePwaInstall } from '../utils/pwa';
 import { fetchAccountFavorites } from '../services/accountFavorites';
 import { passwordResetRedirectUrl } from '../utils/passwordResetLink';
 
@@ -24,6 +26,9 @@ interface AccountModalProps {
   isSyncingRemote?: boolean;
   /** Remplace les favoris locaux par ceux du compte après connexion. */
   onRemoteFavorites: (favoriteIds: string[]) => void;
+  /** Compte administrateur : accès au tableau de bord depuis le panneau Compte. */
+  isAdmin?: boolean;
+  onOpenDashboard?: () => void;
 }
 
 function translateAuthError(message?: string): string {
@@ -44,6 +49,8 @@ export const AccountModal: React.FC<AccountModalProps> = ({
   onTriggerManualSync,
   isSyncingRemote = false,
   onRemoteFavorites,
+  isAdmin = false,
+  onOpenDashboard,
 }) => {
   const { data: session, isPending } = useAccountSession();
 
@@ -58,6 +65,25 @@ export const AccountModal: React.FC<AccountModalProps> = ({
   const [verificationMessage, setVerificationMessage] = useState<string | null>(null);
   const [unverifiedEmail, setUnverifiedEmail] = useState<string | null>(null);
   const [mailStatus, setMailStatus] = useState<{ configured: boolean; issue: string | null } | null>(null);
+  const [installable, setInstallable] = useState(false);
+  const [installingApp, setInstallingApp] = useState(false);
+
+  // Le navigateur signale quand l'application peut être installée (Android / Chrome).
+  useEffect(() => {
+    const refresh = () => setInstallable(canInstallPwa() && !isPwaStandalone());
+    refresh();
+    return subscribePwaInstall(refresh);
+  }, []);
+
+  const handleInstallApp = async () => {
+    setInstallingApp(true);
+    try {
+      await promptPwaInstall();
+    } finally {
+      setInstallingApp(false);
+      setInstallable(canInstallPwa() && !isPwaStandalone());
+    }
+  };
 
   useEffect(() => {
     if (!isOpen) {
@@ -235,6 +261,30 @@ export const AccountModal: React.FC<AccountModalProps> = ({
             </div>
 
             <div className="flex-1 overflow-y-auto p-5">
+              {installable && !isPwaStandalone() && (
+                <div
+                  id="account-install-pwa"
+                  className="relative mb-4 overflow-hidden rounded-2xl bg-gradient-to-br from-slate-900 via-blue-900 to-blue-600 p-4 text-white shadow-lg"
+                >
+                  <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.12em] text-white/70">
+                    <Download className="w-3.5 h-3.5" />
+                    Application mobile
+                  </div>
+                  <h4 className="mt-1.5 text-base font-semibold tracking-tight">Installer GRAUTOMOBILE</h4>
+                  <p className="mt-1 text-[11.5px] leading-relaxed text-white/80">
+                    Ajoutez le site à votre écran d'accueil. Il s'ouvre en plein écran, comme une application.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={handleInstallApp}
+                    disabled={installingApp}
+                    className="mt-3 inline-flex items-center gap-1.5 rounded-xl bg-white px-3.5 py-2 text-xs font-bold text-slate-900 transition active:scale-95 disabled:opacity-60"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    {installingApp ? 'Ouverture…' : "Installer sur Android"}
+                  </button>
+                </div>
+              )}
               {isPending ? (
                 <p className="text-sm text-slate-500">Vérification de la session…</p>
               ) : session?.user ? (
@@ -271,6 +321,17 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                       <Check className="w-4 h-4 shrink-0 mt-0.5" />
                       {signedInNotice}
                     </p>
+                  )}
+
+                  {isAdmin && onOpenDashboard && (
+                    <button
+                      type="button"
+                      onClick={onOpenDashboard}
+                      className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-100 text-slate-900 text-sm font-bold hover:bg-slate-200 transition"
+                    >
+                      <ShieldCheck className="w-4 h-4" />
+                      Tableau de bord admin
+                    </button>
                   )}
 
                   <button
