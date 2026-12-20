@@ -19,7 +19,6 @@ jobs:
         with:
           node-version: 24
           cache: 'npm'
-          allow-actions-to-run-on-node20: false
 
       - name: Installer les dépendances
         run: npm install --no-audit --no-fund
