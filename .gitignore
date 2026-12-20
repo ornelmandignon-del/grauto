@@ -16,3 +16,4 @@ coverage/
 
 # Sauvegardes locales de la base : contiennent toutes les données, jamais versionnées.
 /backups/
+.vercel
