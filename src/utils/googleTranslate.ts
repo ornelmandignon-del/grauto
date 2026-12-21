@@ -35,8 +35,7 @@ export function detectBrowserLanguage(): Language {
     // Build a flat list of BCP-47 language subtags the browser offers.
     const rawList: (string | undefined)[] = navigator.languages
       ? navigator.languages.flatMap((l) => [l, navigator.language])
-      : [navigator.language, navigator.userLanguage ?? navigator.browserLanguage ?? 'fr'];
-
+      : [navigator.language, (navigator as any).userLanguage ?? (navigator as any).browserLanguage ?? 'fr'];
 
     for (const raw of rawList ?? []) {
       if (!raw) continue;
@@ -67,7 +66,7 @@ export function detectBrowserLanguage(): Language {
       }
     }
 
-    return Array.from(new Set(codes))[0] ?? 'fr';
+    return (Array.from(new Set(codes))[0] ?? 'fr') as Language;
   } catch (err) {
     console.warn('Browser language detection error:', err);
     return 'fr';
@@ -165,44 +164,8 @@ export function applyGoogleTranslation(targetLang: Language): Promise<boolean> {
       };
 
       tryApply();
-        });
-}
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-);
+    });
+  });
 }
 
 function setGoogleTranslateCookie(langCode: string) {
@@ -225,60 +188,6 @@ function setGoogleTranslateCookie(langCode: string) {
   } catch {
     // Ignore cookie write errors in restrictive environments
   }
-}
-
-/** S'assure que l'élément Google Translate (.goog-te-combo) est présent dans le DOM. */
-function ensureGoogleTranslateCombo(): Promise<HTMLSelectElement | null> {
-  return new Promise((resolve) => {
-    if (typeof window === 'undefined') {
-      resolve(null);
-      return;
-    }
-
-    const existing = document.querySelector<HTMLSelectElement>('.goog-te-combo');
-    if (existing) {
-      resolve(existing);
-      return;
-    }
-
-    if (!document.getElementById('google_translate_element')) {
-      const div = document.createElement('div');
-      div.id = 'google_translate_element';
-      document.body.appendChild(div);
-    }
-
-    if (!(window as any).googleTranslateElementInit) {
-      (window as any).googleTranslateElementInit = () => {
-        try {
-          const w = window as any;
-          if (w.google && w.google.translate && w.google.translate.TranslateElement) {
-            new w.google.translate.TranslateElement(
-              {
-                pageLanguage: 'fr',
-                includedLanguages: 'fr,en,de,es,pt,nl',
-                autoDisplay: false,
-              },
-              'google_translate_element',
-            );
-          }
-        } catch (err) {
-          console.warn('Google Translate initialization:', err);
-        }
-
-        setTimeout(() => {
-          const select = document.querySelector<HTMLSelectElement>('.goog-te-combo');
-          resolve(select ?? null);
-        }, 200);
-      };
-    }
-
-    const existingScript = document.querySelector('script[src*="translate.google.com"]');
-    if (!existingScript) {
-      const div = document.createElement('div');
-      div.id = 'google_translate_element';
-      document.body.appendChild(div);
-    }
-  });
 }
 
 export function ensureGoogleTranslateScriptLoaded(): Promise<boolean> {
@@ -328,35 +237,6 @@ export function ensureGoogleTranslateScriptLoaded(): Promise<boolean> {
   });
 }
 
-
-  return new Promise((resolve) => {
-    if (typeof window === 'undefined') {
-      resolve(false);
-      return;
-    }
-
-    const existingScript = document.querySelector('script[src*="translate.google.com"]');
-    if (existingScript) {
-      resolve(true);
-      return;
-    }
-
-    if (!document.getElementById('google_translate_element')) {
-      const div = document.createElement('div');
-      div.id = 'google_translate_element';
-      document.body.appendChild(div);
-    }
-
-    const script = document.createElement('script');
-    script.type = 'text/javascript';
-    script.src = 'https://translate.google.com/translate_a/element.js?cb=googleTranslateElementInit';
-    script.async = true;
-    script.onload = () => resolve(true);
-    script.onerror = () => resolve(false);
-    document.head.appendChild(script);
-  });
-}
-
 /** Vérifie que Google Translate est chargé et que le sélecteur de langue est prêt. */
 export function isTranslationReady(targetLang: Language): Promise<boolean> {
   return new Promise((resolve) => {
@@ -366,50 +246,14 @@ export function isTranslationReady(targetLang: Language): Promise<boolean> {
       return;
     }
 
-    ensureGoogleTranslateCombo().then((select) => {
+    ensureGoogleTranslateScriptLoaded().then(() => {
+      const select = document.querySelector('.goog-te-combo') as HTMLSelectElement | null;
       if (!select) {
         resolve(false);
         return;
       }
-
       const hasOption = !!select.querySelector(`option[value="${targetLang}"]`);
       resolve(hasOption);
-        });
-}
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-);
+    });
+  });
 }
