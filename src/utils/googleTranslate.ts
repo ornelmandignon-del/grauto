@@ -4,7 +4,7 @@ export interface LanguageOption {
   code: Language;
   label: string;
   name: string;
-  /** Nom anglais (sert à reconnaître « English », « Dutch »… dans le navigateur). */
+  /** Nom anglais, pour reconnaître « English », « Dutch »… dans le navigateur. */
   englishName: string;
 }
 
@@ -27,14 +27,11 @@ function isSupportedLanguage(value: string | null | undefined): value is Languag
 }
 
 // Noms de langue (anglais et natif) → code de base.
-const LANGUAGE_NAME_TO_CODE: Record<string, Language> = SUPPORTED_LANGUAGES.reduce(
-  (map, lang) => {
-    map[lang.englishName.toLowerCase()] = lang.code;
-    map[lang.name.toLowerCase()] = lang.code;
-    return map;
-  },
-  {} as Record<string, Language>,
-);
+const LANGUAGE_NAME_TO_CODE: Record<string, Language> = {};
+for (const { code, name, englishName } of SUPPORTED_LANGUAGES) {
+  LANGUAGE_NAME_TO_CODE[name.toLowerCase()] = code;
+  LANGUAGE_NAME_TO_CODE[englishName.toLowerCase()] = code;
+}
 
 /** « en-GB », « en_US », « English », « English (United States) » → code de base. */
 function toBaseLanguageCode(rawTag: string | null | undefined): Language | null {
@@ -85,60 +82,38 @@ let applySequence = 0;
  * Le menu caché du widget (.goog-te-combo) est la seule commande fiable :
  * on lui donne la langue voulue puis on déclenche « change ».
  */
-export function applyGoogleTranslation(targetLang: Language): Promise<boolean> {
+export async function applyGoogleTranslation(targetLang: Language): Promise<boolean> {
   const sequence = ++applySequence;
 
   document.documentElement.lang = targetLang;
   setGoogleTranslateCookie(targetLang);
 
-  return ensureGoogleTranslateScriptLoaded().then(
-    (loaded) =>
-      new Promise<boolean>((resolve) => {
-        if (!loaded) {
-          resolve(false);
-          return;
-        }
+  if (!(await ensureGoogleTranslateScriptLoaded())) return false;
 
-        let attempts = 0;
-        const tryApply = () => {
-          // Une demande plus récente a pris le dessus : on abandonne celle-ci.
-          if (sequence !== applySequence) {
-            resolve(false);
-            return;
-          }
+  for (let attempts = 1; attempts <= MAX_ATTEMPTS; attempts++) {
+    // Une demande plus récente a pris le dessus : on abandonne celle-ci.
+    if (sequence !== applySequence) return false;
 
-          attempts++;
-          const select = document.querySelector<HTMLSelectElement>('.goog-te-combo');
-          if (select && select.querySelector(`option[value="${targetLang}"]`)) {
-            select.value = targetLang;
-            select.dispatchEvent(new Event('change', { bubbles: true }));
-            resolve(true);
-            return;
-          }
+    const select = document.querySelector<HTMLSelectElement>('.goog-te-combo');
+    if (select?.querySelector(`option[value="${targetLang}"]`)) {
+      select.value = targetLang;
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    }
 
-          // Le français est la langue d'origine : sans menu, la page est déjà correcte.
-          if (targetLang === 'fr' && attempts >= 8) {
-            resolve(true);
-            return;
-          }
+    // Le français est la langue d'origine : sans menu, la page est déjà correcte.
+    if (targetLang === 'fr' && attempts >= 8) return true;
 
-          if (attempts < MAX_ATTEMPTS) setTimeout(tryApply, 150);
-          else resolve(false);
-        };
+    await new Promise((resolve) => setTimeout(resolve, 150));
+  }
 
-        tryApply();
-      }),
-  );
+  return false;
 }
 
 /** Cookie lu par Google Translate au chargement : évite un retour au français au rechargement. */
 function setGoogleTranslateCookie(langCode: Language): void {
-  try {
-    const value = langCode === 'fr' ? '/fr/fr' : `/fr/${langCode}`;
-    document.cookie = `${GOOGLE_COOKIE_NAME}=${value}; path=/; max-age=31536000; SameSite=Lax`;
-  } catch {
-    // Écriture de cookie refusée : la traduction reste appliquée pour la page en cours.
-  }
+  const value = langCode === 'fr' ? '/fr/fr' : `/fr/${langCode}`;
+  document.cookie = `${GOOGLE_COOKIE_NAME}=${value}; path=/; max-age=31536000; SameSite=Lax`;
 }
 
 /** Charge le script Google Translate et crée le widget caché une seule fois. */
