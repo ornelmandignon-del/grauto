@@ -1289,6 +1289,7 @@ export default function App() {
       {/* Dock de navigation mobile (écran téléphone) */}
       <MobileDock
         activeTab={mobileTab}
+        language={language}
         favoritesCount={favoritesSet.size}
         unreadAlertsCount={notifications.filter((n) => !n.read).length}
         onHome={() => handleMobileTab('home')}

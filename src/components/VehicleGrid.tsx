@@ -6,6 +6,7 @@ import { VehicleCard } from './VehicleCard';
 import { getCategoryLucideIcon } from './BrandCategoryGrid';
 import {
   DICTIONARY,
+  localizeConditionField,
   formatPrice,
   localizeCategory,
   localizeCondition,
@@ -180,7 +181,8 @@ export const VehicleGrid: React.FC<VehicleGridProps> = ({
       key: 'condition',
       label: (
         <>
-          État: {fixedLabel(localizeCondition(String(filters.condition), language))}
+          {fixedLabel(localizeConditionField(language))}:{' '}
+          {fixedLabel(localizeCondition(String(filters.condition), language))}
         </>
       ),
     });

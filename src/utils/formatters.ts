@@ -19,8 +19,22 @@ const CONDITION_LABELS: Record<Language, Record<string, string>> = {
   de: { All: 'Alle Zustände', Occasion: 'Gebrauchtwagen', Neuf: 'Neufahrzeug', 'Certifié / Garantie': 'Zertifiziert / Garantie' },
   es: { All: 'Todos los estados', Occasion: 'Ocasión', Neuf: 'Nuevo', 'Certifié / Garantie': 'Certificado / Garantía' },
   pt: { All: 'Todos os estados', Occasion: 'Usado', Neuf: 'Novo', 'Certifié / Garantie': 'Certificado / Garantia' },
-  nl: { All: 'Alle staten', Occasion: 'Occasion', Neuf: 'Nieuw', 'Certifié / Garantie': 'Gecertificeerd / Garantie' },
+  nl: { All: 'Alle voorwaarden', Occasion: 'Tweedehands', Neuf: 'Nieuw', 'Certifié / Garantie': 'Gecertificeerd / Garantie' },
 };
+
+/** Libellé du filtre « État » (champ de recherche). */
+const CONDITION_FIELD_LABELS: Record<Language, string> = {
+  fr: 'État',
+  en: 'Condition',
+  de: 'Zustand',
+  es: 'Estado',
+  pt: 'Estado',
+  nl: 'Voorwaarde',
+};
+
+export function localizeConditionField(lang: Language = 'fr'): string {
+  return CONDITION_FIELD_LABELS[lang] ?? CONDITION_FIELD_LABELS.fr;
+}
 
 export function localizeCondition(condition: string, lang: Language = 'fr'): string {
   return CONDITION_LABELS[lang]?.[condition] ?? condition;

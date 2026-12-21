@@ -1,10 +1,22 @@
 import React from 'react';
 import { Home, Search, Bell, Heart, User } from 'lucide-react';
+import { Language } from '../types';
 
 export type MobileTab = 'home' | 'explore' | 'alerts' | 'favorites' | 'account';
 
+/** Libellés du menu bas localisés (sans Google Translate). */
+const DOCK_LABELS: Record<Language, Record<MobileTab, string>> = {
+  fr: { home: 'Accueil', explore: 'Explorer', alerts: 'Alertes', favorites: 'Favoris', account: 'Compte' },
+  en: { home: 'Home', explore: 'Explore', alerts: 'Alerts', favorites: 'Favorites', account: 'Account' },
+  de: { home: 'Start', explore: 'Entdecken', alerts: 'Alerts', favorites: 'Favoriten', account: 'Konto' },
+  es: { home: 'Inicio', explore: 'Explorar', alerts: 'Alertas', favorites: 'Favoritos', account: 'Cuenta' },
+  pt: { home: 'Início', explore: 'Explorar', alerts: 'Alertas', favorites: 'Favoritos', account: 'Conta' },
+  nl: { home: 'Home', explore: 'Ontdekken', alerts: 'Meldingen', favorites: 'Favorieten', account: 'Account' },
+};
+
 interface MobileDockProps {
   activeTab: MobileTab;
+  language?: Language;
   favoritesCount: number;
   unreadAlertsCount: number;
   onHome: () => void;
@@ -16,6 +28,7 @@ interface MobileDockProps {
 
 export const MobileDock: React.FC<MobileDockProps> = ({
   activeTab,
+  language = 'fr',
   favoritesCount,
   unreadAlertsCount,
   onHome,
@@ -24,24 +37,25 @@ export const MobileDock: React.FC<MobileDockProps> = ({
   onFavorites,
   onAccount,
 }) => {
+  const labels = DOCK_LABELS[language] ?? DOCK_LABELS.fr;
   const items: { key: MobileTab; label: string; icon: React.ReactNode; onClick: () => void; badge?: number }[] = [
-    { key: 'home', label: 'Accueil', icon: <Home className="w-[18px] h-[18px]" />, onClick: onHome },
-    { key: 'explore', label: 'Explorer', icon: <Search className="w-[18px] h-[18px]" />, onClick: onExplore },
+    { key: 'home', label: labels.home, icon: <Home className="w-[18px] h-[18px]" />, onClick: onHome },
+    { key: 'explore', label: labels.explore, icon: <Search className="w-[18px] h-[18px]" />, onClick: onExplore },
     {
       key: 'alerts',
-      label: 'Alertes',
+      label: labels.alerts,
       icon: <Bell className="w-[18px] h-[18px]" />,
       onClick: onAlerts,
       badge: unreadAlertsCount,
     },
     {
       key: 'favorites',
-      label: 'Favoris',
+      label: labels.favorites,
       icon: <Heart className="w-[18px] h-[18px]" />,
       onClick: onFavorites,
       badge: favoritesCount,
     },
-    { key: 'account', label: 'Compte', icon: <User className="w-[18px] h-[18px]" />, onClick: onAccount },
+    { key: 'account', label: labels.account, icon: <User className="w-[18px] h-[18px]" />, onClick: onAccount },
   ];
 
   return (
@@ -74,7 +88,9 @@ export const MobileDock: React.FC<MobileDockProps> = ({
                 </span>
               ) : null}
             </span>
-            {item.label}
+            <span translate="no" className="notranslate">
+              {item.label}
+            </span>
           </button>
         );
       })}

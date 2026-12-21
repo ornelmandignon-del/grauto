@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Search, RotateCcw, Car, Tag, Wallet, ShieldCheck, SlidersHorizontal, Bell, X, MapPin, FileText } from 'lucide-react';
 import { Vehicle, VehicleFilter, VehicleCondition, Language } from '../types';
-import { localizeCondition } from '../utils/formatters';
+import { DICTIONARY, localizeCondition, localizeConditionField } from '../utils/formatters';
 
 interface HomeSearchPanelProps {
   filters: VehicleFilter;
@@ -61,6 +61,7 @@ export const HomeSearchPanel: React.FC<HomeSearchPanelProps> = ({
   onSaveSearch,
   onRevealResults,
 }) => {
+  const dict = DICTIONARY[language];
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [activeSuggestion, setActiveSuggestion] = useState(-1);
 
@@ -361,7 +362,9 @@ export const HomeSearchPanel: React.FC<HomeSearchPanelProps> = ({
             <div className={fieldBox}>
               <label htmlFor="home-search-condition" className={fieldLabel}>
                 <ShieldCheck className="w-3.5 h-3.5" />
-                État
+                <span translate="no" className="notranslate">
+                  {localizeConditionField(language)}
+                </span>
               </label>
               <select
                 id="home-search-condition"
@@ -386,7 +389,9 @@ export const HomeSearchPanel: React.FC<HomeSearchPanelProps> = ({
                 className="w-full min-h-[56px] lg:min-h-0 lg:h-full px-6 rounded-2xl bg-slate-900 hover:bg-black text-white text-sm font-medium inline-flex items-center justify-center gap-2 transition active:scale-[0.99] shadow-[0_8px_20px_rgba(15,23,42,0.18)]"
               >
                 <Search className="w-4 h-4" />
-                <span>Rechercher</span>
+                <span translate="no" className="notranslate">
+                  {dict?.searchBtn ?? 'Rechercher'}
+                </span>
               </button>
             </div>
           </div>
