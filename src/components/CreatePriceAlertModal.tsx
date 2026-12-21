@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Bell, X, Mail, CheckCircle, Filter, TrendingDown, Info } from 'lucide-react';
-import { Vehicle, VehicleFilter, PriceAlert, Currency } from '../types';
-import { formatPrice } from '../utils/formatters';
+import { Vehicle, VehicleFilter, PriceAlert, Currency, Language } from '../types';
+import { formatPrice, localizeCategory, localizeFuel } from '../utils/formatters';
 import { getDeviceHeaders } from '../services/clientState';
 
 interface CreatePriceAlertModalProps {
@@ -11,6 +11,7 @@ interface CreatePriceAlertModalProps {
   vehicle?: Vehicle | null;
   searchFilter?: VehicleFilter | null;
   currency: Currency;
+  language?: Language;
   /** Adresse du compte connecté : préremplie dans le champ e-mail. */
   accountEmail?: string | null;
   onAlertCreated: (alert: PriceAlert) => void;
@@ -22,6 +23,7 @@ export const CreatePriceAlertModal: React.FC<CreatePriceAlertModalProps> = ({
   vehicle,
   searchFilter,
   currency,
+  language = 'fr',
   accountEmail,
   onAlertCreated,
 }) => {
@@ -30,9 +32,11 @@ export const CreatePriceAlertModal: React.FC<CreatePriceAlertModalProps> = ({
   // Form State
   const [targetPrice, setTargetPrice] = useState<string>(vehicle ? String(Math.round(vehicle.price * 0.95)) : '');
   const [searchTitle, setSearchTitle] = useState<string>(
-    searchFilter?.brand && searchFilter.brand !== 'All'
-      ? `Alerte ${searchFilter.brand} ${searchFilter.category && searchFilter.category !== 'All' ? searchFilter.category : ''}`
-      : 'Ma recherche personnalisée',
+    searchFilter?.searchQuery?.trim()
+      ? `Alerte « ${searchFilter.searchQuery.trim()} »`
+      : searchFilter?.brand && searchFilter.brand !== 'All'
+        ? `Alerte ${searchFilter.brand} ${searchFilter.category && searchFilter.category !== 'All' ? searchFilter.category : ''}`.trim()
+        : 'Ma recherche personnalisée',
   );
   const [email, setEmail] = useState<string>(accountEmail || '');
   const [frequency, setFrequency] = useState<'instant' | 'daily' | 'weekly'>('instant');
@@ -45,6 +49,21 @@ export const CreatePriceAlertModal: React.FC<CreatePriceAlertModalProps> = ({
   useEffect(() => {
     if (isOpen) setEmail(accountEmail || '');
   }, [isOpen, accountEmail]);
+
+  // À chaque ouverture, propose un nom d'alerte qui reprend les critères en cours.
+  useEffect(() => {
+    if (!isOpen || vehicle) return;
+    const f = searchFilter;
+    if (f?.searchQuery?.trim()) {
+      setSearchTitle(`Alerte « ${f.searchQuery.trim()} »`);
+    } else if (f?.brand && f.brand !== 'All') {
+      setSearchTitle(`Alerte ${f.brand} ${f.category && f.category !== 'All' ? f.category : ''}`.trim());
+    } else {
+      setSearchTitle('Ma recherche personnalisée');
+    }
+    // Volontairement limité à l'ouverture : ne pas écraser le nom pendant la saisie.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, vehicle]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -190,6 +209,11 @@ export const CreatePriceAlertModal: React.FC<CreatePriceAlertModalProps> = ({
                       </span>
                     </div>
                     <div className="flex flex-wrap gap-1.5 text-xs font-semibold">
+                      {searchFilter.searchQuery?.trim() && (
+                        <span className="bg-slate-100 text-slate-800 px-2 py-0.5 rounded-md">
+                          Mot-clé : « {searchFilter.searchQuery.trim()} »
+                        </span>
+                      )}
                       {searchFilter.brand && searchFilter.brand !== 'All' && (
                         <span className="bg-slate-100 text-slate-800 px-2 py-0.5 rounded-md">
                           Marque : {searchFilter.brand}
@@ -197,7 +221,13 @@ export const CreatePriceAlertModal: React.FC<CreatePriceAlertModalProps> = ({
                       )}
                       {searchFilter.category && searchFilter.category !== 'All' && (
                         <span className="bg-slate-100 text-slate-800 px-2 py-0.5 rounded-md">
-                          Catégorie : {searchFilter.category}
+                          Catégorie :{' '}
+                          <span translate="no" className="notranslate">
+                            {String(searchFilter.category)
+                              .split(',')
+                              .map((name) => localizeCategory(name.trim(), language))
+                              .join(', ')}
+                          </span>
                         </span>
                       )}
                       {searchFilter.maxPrice && (
@@ -207,10 +237,14 @@ export const CreatePriceAlertModal: React.FC<CreatePriceAlertModalProps> = ({
                       )}
                       {searchFilter.fuel && searchFilter.fuel !== 'All' && (
                         <span className="bg-slate-100 text-slate-700 px-2 py-0.5 rounded-md">
-                          Carburant : {searchFilter.fuel}
+                          Carburant :{' '}
+                          <span translate="no" className="notranslate">
+                            {localizeFuel(String(searchFilter.fuel), language)}
+                          </span>
                         </span>
                       )}
-                      {(!searchFilter.brand || searchFilter.brand === 'All') &&
+                      {(!searchFilter.searchQuery || searchFilter.searchQuery.trim() === '') &&
+                        (!searchFilter.brand || searchFilter.brand === 'All') &&
                         (!searchFilter.category || searchFilter.category === 'All') &&
                         !searchFilter.maxPrice && (
                           <span className="bg-slate-200 text-slate-700 px-2 py-0.5 rounded-md">

@@ -1,10 +1,12 @@
 import React, { useMemo } from 'react';
 import { Check } from 'lucide-react';
-import { Vehicle, VehicleFilter } from '../types';
+import { Language, Vehicle, VehicleFilter } from '../types';
+import { localizeCategory } from '../utils/formatters';
 
 interface CategoryShowcaseProps {
   vehicles: Vehicle[];
   activeCategory?: VehicleFilter['category'];
+  language?: Language;
   onSelect: (category: string | 'All') => void;
 }
 
@@ -28,7 +30,7 @@ function rank(name: string): number {
   return index === -1 ? CATEGORY_ORDER.length : index;
 }
 
-export const CategoryShowcase: React.FC<CategoryShowcaseProps> = ({ vehicles, activeCategory, onSelect }) => {
+export const CategoryShowcase: React.FC<CategoryShowcaseProps> = ({ vehicles, activeCategory, language = 'fr', onSelect }) => {
   const active = !activeCategory || activeCategory === 'All' ? 'All' : String(activeCategory);
 
   const categories = useMemo(() => {
@@ -45,7 +47,10 @@ export const CategoryShowcase: React.FC<CategoryShowcaseProps> = ({ vehicles, ac
   if (categories.length === 0) return null;
 
   // La tuile « Toutes » est ajoutée en tête pour partager le même rendu.
-  const tiles = [{ name: 'All', label: 'Toutes', count: vehicles.length }, ...categories.map((c) => ({ ...c, label: c.name }))];
+  const tiles = [
+    { name: 'All', label: localizeCategory('All', language), count: vehicles.length },
+    ...categories.map((c) => ({ ...c, label: localizeCategory(c.name, language) })),
+  ];
 
   return (
     <section aria-label="Catégories de véhicules" className="max-w-7xl mx-auto px-4 sm:px-6 pt-6 pb-2 w-full">
@@ -106,7 +111,9 @@ export const CategoryShowcase: React.FC<CategoryShowcaseProps> = ({ vehicles, ac
               )}
 
               <span className="absolute inset-x-0 bottom-0 flex items-end justify-between gap-2 p-2.5 sm:p-3">
-                <span className="text-sm sm:text-[15px] font-semibold text-white drop-shadow-sm">{label}</span>
+                <span translate="no" className="notranslate text-sm sm:text-[15px] font-semibold text-white drop-shadow-sm">
+                  {label}
+                </span>
                 <span className="shrink-0 text-[11px] font-medium px-2 py-0.5 rounded-full bg-white/90 text-slate-900">
                   {count}
                 </span>

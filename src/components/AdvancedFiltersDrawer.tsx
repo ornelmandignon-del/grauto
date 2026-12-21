@@ -2,7 +2,7 @@ import React, { useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { Search, MapPin, SlidersHorizontal, X, Check, Car, ChevronRight } from 'lucide-react';
 import { Vehicle, VehicleFilter, Language, FuelType, TransmissionType } from '../types';
-import { DICTIONARY } from '../utils/formatters';
+import { DICTIONARY, localizeCategory, localizeFuel, localizeTransmission } from '../utils/formatters';
 import { getCategoryLucideIcon } from './BrandCategoryGrid';
 
 interface AdvancedFiltersDrawerProps {
@@ -200,8 +200,11 @@ export const AdvancedFiltersDrawer: React.FC<AdvancedFiltersDrawerProps> = ({
                       </div>
                       <div className="flex items-center gap-2">
                         <IconComponent className={`w-3.5 h-3.5 ${isSelected ? 'text-slate-900' : 'text-slate-500'}`} />
-                        <span className={`text-xs ${isSelected ? 'text-slate-900 font-medium' : 'text-slate-700 font-normal'}`}>
-                          {cat}
+                        <span
+                          translate="no"
+                          className={`notranslate text-xs ${isSelected ? 'text-slate-900 font-medium' : 'text-slate-700 font-normal'}`}
+                        >
+                          {localizeCategory(cat, language)}
                         </span>
                       </div>
                     </div>
@@ -274,13 +277,16 @@ export const AdvancedFiltersDrawer: React.FC<AdvancedFiltersDrawerProps> = ({
                   key={f}
                   type="button"
                   onClick={() => setFilters((prev) => ({ ...prev, fuel: f }))}
+                  translate={f === 'All' ? undefined : 'no'}
                   className={`py-2 px-2.5 rounded-lg text-xs font-normal transition ${
+                    f === 'All' ? '' : 'notranslate'
+                  } ${
                     filters.fuel === f || (f === 'All' && !filters.fuel)
                       ? 'bg-slate-900 text-white shadow-xs'
                       : 'bg-slate-50 text-slate-700 hover:bg-slate-100'
                   }`}
                 >
-                  {f === 'All' ? 'Tous carburants' : f}
+                  {localizeFuel(f, language)}
                 </button>
               ))}
             </div>
@@ -295,13 +301,16 @@ export const AdvancedFiltersDrawer: React.FC<AdvancedFiltersDrawerProps> = ({
                   key={t}
                   type="button"
                   onClick={() => setFilters((prev) => ({ ...prev, transmission: t }))}
+                  translate={t === 'All' ? undefined : 'no'}
                   className={`py-2 px-2 rounded-lg text-xs font-normal transition ${
+                    t === 'All' ? '' : 'notranslate'
+                  } ${
                     filters.transmission === t || (t === 'All' && !filters.transmission)
                       ? 'bg-slate-900 text-white shadow-xs'
                       : 'bg-slate-50 text-slate-700 hover:bg-slate-100'
                   }`}
                 >
-                  {t === 'All' ? 'Toutes' : t}
+                  {localizeTransmission(t, language)}
                 </button>
               ))}
             </div>

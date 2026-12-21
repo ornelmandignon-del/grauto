@@ -1,5 +1,5 @@
-import React, { useMemo } from 'react';
-import { Search, RotateCcw, Car, Tag, Wallet, ShieldCheck, SlidersHorizontal } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Search, RotateCcw, Car, Tag, Wallet, ShieldCheck, SlidersHorizontal, Bell, X, MapPin, FileText } from 'lucide-react';
 import { Vehicle, VehicleFilter, VehicleCondition, Language } from '../types';
 import { localizeCondition } from '../utils/formatters';
 
@@ -12,7 +12,23 @@ interface HomeSearchPanelProps {
   onSearch: () => void;
   onReset: () => void;
   onOpenFilters: () => void;
+  /** Ouvre la fenêtre d'alerte pour enregistrer la recherche en cours. */
+  onSaveSearch?: () => void;
+  /** Défile jusqu'aux résultats sans relancer la recherche (elle démarre seule). */
+  onRevealResults?: () => void;
 }
+
+interface KeywordSuggestion {
+  value: string;
+  kind: 'Marque' | 'Modèle' | 'Ville' | 'Annonce';
+}
+
+/** Minuscules sans accents, pour comparer « électrique » et « electrique ». */
+const normalizeText = (value: string) =>
+  value
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
 
 interface PriceRange {
   id: string;
@@ -42,7 +58,65 @@ export const HomeSearchPanel: React.FC<HomeSearchPanelProps> = ({
   onSearch,
   onReset,
   onOpenFilters,
+  onSaveSearch,
+  onRevealResults,
 }) => {
+  const [showSuggestions, setShowSuggestions] = useState(false);
+  const [activeSuggestion, setActiveSuggestion] = useState(-1);
+
+  const keyword = filters.searchQuery ?? '';
+
+  // Suggestions tirées du catalogue : marques, modèles, villes et titres d'annonces.
+  const suggestions = useMemo<KeywordSuggestion[]>(() => {
+    const raw = keyword.trim();
+    if (!raw) return [];
+    const q = normalizeText(raw);
+    const seen = new Set<string>();
+    const list: KeywordSuggestion[] = [];
+    const add = (value: string | undefined, kind: KeywordSuggestion['kind']) => {
+      const text = (value || '').trim();
+      if (!text) return;
+      const key = normalizeText(text);
+      if (seen.has(key) || !key.includes(q)) return;
+      seen.add(key);
+      list.push({ value: text, kind });
+    };
+    for (const v of vehicles) {
+      add(v.specs?.brand, 'Marque');
+      add(v.specs?.model, 'Modèle');
+      add(v.location?.city, 'Ville');
+      add(v.title, 'Annonce');
+    }
+    // Les suggestions qui commencent par le texte saisi passent en premier.
+    return list
+      .sort((a, b) => Number(!normalizeText(a.value).startsWith(q)) - Number(!normalizeText(b.value).startsWith(q)))
+      .slice(0, 7);
+  }, [vehicles, keyword]);
+
+  const pickSuggestion = (value: string) => {
+    setShowSuggestions(false);
+    setActiveSuggestion(-1);
+    setFilters((prev) => ({ ...prev, searchQuery: value }));
+    if (onRevealResults) onRevealResults();
+    else onSearch();
+  };
+
+  const handleKeywordKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setShowSuggestions(true);
+      setActiveSuggestion((i) => Math.min(i + 1, suggestions.length - 1));
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setActiveSuggestion((i) => Math.max(i - 1, 0));
+    } else if (e.key === 'Enter' && showSuggestions && activeSuggestion >= 0 && suggestions[activeSuggestion]) {
+      e.preventDefault();
+      pickSuggestion(suggestions[activeSuggestion].value);
+    } else if (e.key === 'Escape') {
+      setShowSuggestions(false);
+      setActiveSuggestion(-1);
+    }
+  };
   // Marques réelles du catalogue, triées par nombre d'annonces.
   const brands = useMemo(() => {
     const counts = new Map<string, number>();
@@ -110,7 +184,9 @@ export const HomeSearchPanel: React.FC<HomeSearchPanelProps> = ({
 
       <div className="relative max-w-7xl mx-auto px-4 sm:px-6 pt-8 pb-6 sm:pt-14 sm:pb-10">
         <div className="mb-5 sm:mb-8 max-w-2xl">
-          <p className="text-[11px] font-medium uppercase tracking-[0.22em] text-white/70">GRAUTOMOBILE</p>
+          <p translate="no" className="notranslate text-[11px] font-medium uppercase tracking-[0.22em] text-white/70">
+            GRAUTOMOBILE
+          </p>
           <h1 className="mt-2 text-[28px] leading-tight sm:text-5xl font-semibold tracking-tight text-white">
             Trouvez votre prochaine voiture
           </h1>
@@ -123,6 +199,101 @@ export const HomeSearchPanel: React.FC<HomeSearchPanelProps> = ({
           onSubmit={handleSubmit}
           className="bg-white/95 backdrop-blur-md rounded-[28px] shadow-[0_20px_50px_rgba(0,0,0,0.28)] p-3 sm:p-4"
         >
+          {/* Recherche par mot-clé avec suggestions */}
+          <div className="relative mb-2.5 sm:mb-3">
+            <div className={fieldBox}>
+              <label htmlFor="home-search-keyword" className={fieldLabel}>
+                <Search className="w-3.5 h-3.5" />
+                Mot-clé
+              </label>
+              <div className="flex items-center gap-1">
+                <input
+                  id="home-search-keyword"
+                  type="text"
+                  role="combobox"
+                  aria-autocomplete="list"
+                  aria-expanded={showSuggestions && suggestions.length > 0}
+                  aria-controls="home-search-suggestions"
+                  aria-activedescendant={
+                    activeSuggestion >= 0 ? `home-search-suggestion-${activeSuggestion}` : undefined
+                  }
+                  autoComplete="off"
+                  value={keyword}
+                  onChange={(e) => {
+                    setActiveSuggestion(-1);
+                    setShowSuggestions(true);
+                    setFilters((prev) => ({ ...prev, searchQuery: e.target.value || undefined }));
+                  }}
+                  onFocus={() => setShowSuggestions(true)}
+                  onBlur={() => {
+                    setShowSuggestions(false);
+                    setActiveSuggestion(-1);
+                  }}
+                  onKeyDown={handleKeywordKeyDown}
+                  placeholder="Marque, modèle, ville, équipement…"
+                  className="min-w-0 flex-1 h-8 bg-transparent border-0 text-[13px] sm:text-sm text-slate-900 font-medium outline-none placeholder:text-slate-400 placeholder:font-normal"
+                />
+                {keyword && (
+                  <button
+                    type="button"
+                    aria-label="Effacer le mot-clé"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => {
+                      setActiveSuggestion(-1);
+                      setFilters((prev) => ({ ...prev, searchQuery: undefined }));
+                    }}
+                    className="shrink-0 rounded-full p-1 text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 transition"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
+            {showSuggestions && keyword.trim() !== '' && suggestions.length > 0 && (
+              <ul
+                id="home-search-suggestions"
+                role="listbox"
+                className="absolute left-0 right-0 top-full z-30 mt-2 max-h-72 overflow-y-auto rounded-2xl bg-white py-1.5 shadow-[0_18px_40px_rgba(15,23,42,0.18)]"
+              >
+                {suggestions.map((suggestion, index) => {
+                  const Icon =
+                    suggestion.kind === 'Marque'
+                      ? Car
+                      : suggestion.kind === 'Modèle'
+                        ? Tag
+                        : suggestion.kind === 'Ville'
+                          ? MapPin
+                          : FileText;
+                  return (
+                    <li
+                      key={`${suggestion.kind}-${suggestion.value}`}
+                      id={`home-search-suggestion-${index}`}
+                      role="option"
+                      aria-selected={index === activeSuggestion}
+                    >
+                      <button
+                        type="button"
+                        tabIndex={-1}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onMouseEnter={() => setActiveSuggestion(index)}
+                        onClick={() => pickSuggestion(suggestion.value)}
+                        className={`flex w-full items-center gap-2.5 px-4 py-2 text-left text-[13px] transition ${
+                          index === activeSuggestion ? 'bg-slate-100' : 'hover:bg-slate-50'
+                        }`}
+                      >
+                        <Icon className="w-3.5 h-3.5 shrink-0 text-slate-400" />
+                        <span className="truncate text-slate-800">{suggestion.value}</span>
+                        <span className="ml-auto shrink-0 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                          {suggestion.kind}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+
           <div className="grid grid-cols-2 lg:grid-cols-[1.25fr_1.25fr_1.05fr_1fr_auto] gap-2.5 sm:gap-3">
             {/* Marque */}
             <div className={`col-span-2 sm:col-span-1 ${fieldBox}`}>
@@ -221,7 +392,7 @@ export const HomeSearchPanel: React.FC<HomeSearchPanelProps> = ({
           </div>
 
           <div className="mt-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-            <span className="hidden sm:inline text-xs text-slate-500">Affinez par marque, modèle, prix et état.</span>
+            <span className="hidden sm:inline text-xs text-slate-500">Affinez par mot-clé, marque, modèle, prix et état.</span>
             <div className="flex items-center gap-2 sm:gap-3">
               <button
                 type="button"
@@ -242,6 +413,18 @@ export const HomeSearchPanel: React.FC<HomeSearchPanelProps> = ({
               </button>
             </div>
           </div>
+
+          {onSaveSearch && (
+            <button
+              type="button"
+              id="home-save-search-btn"
+              onClick={onSaveSearch}
+              className="mt-2 flex w-full items-center justify-center gap-2 rounded-2xl bg-slate-900/[0.05] hover:bg-slate-900/[0.09] px-4 py-2.5 text-xs font-medium text-slate-800 transition"
+            >
+              <Bell className="w-3.5 h-3.5" />
+              Enregistrer ma recherche et recevoir une alerte
+            </button>
+          )}
         </form>
       </div>
     </section>

@@ -13,8 +13,14 @@ import {
   CheckCircle2,
   FileText,
 } from 'lucide-react';
-import { Vehicle, Currency } from '../types';
-import { formatPrice } from '../utils/formatters';
+import { Vehicle, Currency, Language } from '../types';
+import {
+  formatPrice,
+  localizeCategory,
+  localizeCondition,
+  localizeFuel,
+  localizeTransmission,
+} from '../utils/formatters';
 import { generateVehicleSummaryPDF } from '../utils/generateVehicleSummaryPDF';
 
 interface CompareModalProps {
@@ -23,6 +29,7 @@ interface CompareModalProps {
   vehicles: Vehicle[];
   allAvailableVehicles: Vehicle[];
   currency: Currency;
+  language?: Language;
   onSelectVehicle: (vehicle: Vehicle) => void;
   onRemoveVehicle: (id: string) => void;
   onAddVehicleToCompare: (vehicle: Vehicle) => void;
@@ -35,6 +42,7 @@ export const CompareModal: React.FC<CompareModalProps> = ({
   vehicles,
   allAvailableVehicles,
   currency,
+  language = 'fr',
   onSelectVehicle,
   onRemoveVehicle,
   onAddVehicleToCompare,
@@ -206,8 +214,11 @@ export const CompareModal: React.FC<CompareModalProps> = ({
                               alt={v.title}
                               className="w-full h-full object-cover group-hover:scale-105 transition"
                             />
-                            <span className="absolute bottom-1 left-1 bg-slate-900/80 text-white text-[9px] font-bold px-1.5 py-0.5 rounded backdrop-blur">
-                              {v.condition}
+                            <span
+                              translate="no"
+                              className="notranslate absolute bottom-1 left-1 bg-slate-900/80 text-white text-[9px] font-bold px-1.5 py-0.5 rounded backdrop-blur"
+                            >
+                              {localizeCondition(v.condition, language)}
                             </span>
                           </div>
                           <h4 className="font-extrabold text-slate-900 text-xs line-clamp-2 px-1">{v.title}</h4>
@@ -253,18 +264,27 @@ export const CompareModal: React.FC<CompareModalProps> = ({
                         </div>
 
                         {/* Fuel */}
-                        <div className="h-10 flex items-center justify-center text-center rounded-xl px-2 bg-white font-semibold text-slate-800">
-                          {v.specs.fuel}
+                        <div
+                          translate="no"
+                          className="notranslate h-10 flex items-center justify-center text-center rounded-xl px-2 bg-white font-semibold text-slate-800"
+                        >
+                          {localizeFuel(v.specs.fuel, language)}
                         </div>
 
                         {/* Transmission */}
-                        <div className="h-10 flex items-center justify-center text-center rounded-xl px-2 bg-white font-semibold text-slate-800">
-                          {v.specs.transmission}
+                        <div
+                          translate="no"
+                          className="notranslate h-10 flex items-center justify-center text-center rounded-xl px-2 bg-white font-semibold text-slate-800"
+                        >
+                          {localizeTransmission(v.specs.transmission, language)}
                         </div>
 
                         {/* Category */}
-                        <div className="h-10 flex items-center justify-center text-center rounded-xl px-2 bg-white font-semibold text-slate-800">
-                          {v.category}
+                        <div
+                          translate="no"
+                          className="notranslate h-10 flex items-center justify-center text-center rounded-xl px-2 bg-white font-semibold text-slate-800"
+                        >
+                          {localizeCategory(v.category, language)}
                         </div>
 
                         {/* Warranty */}
@@ -424,7 +444,11 @@ export const CompareModal: React.FC<CompareModalProps> = ({
                               {car.title}
                             </h5>
                             <p className="text-[11px] text-slate-500 font-medium">
-                              {car.specs.year} • {car.specs.fuel} • {car.specs.powerHP} ch
+                              {car.specs.year} •{' '}
+                              <span translate="no" className="notranslate">
+                                {localizeFuel(car.specs.fuel, language)}
+                              </span>{' '}
+                              • {car.specs.powerHP} ch
                             </p>
                           </div>
                         </div>

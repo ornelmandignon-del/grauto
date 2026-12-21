@@ -26,6 +26,51 @@ export function localizeCondition(condition: string, lang: Language = 'fr'): str
   return CONDITION_LABELS[lang]?.[condition] ?? condition;
 }
 
+/**
+ * Catégories, carburants et boîtes : mêmes raisons que les états.
+ * Google Translate rend « Coupé » par « Cut » / « Snee », « Break » par « Pauze »
+ * et laisse « Essence » tel quel. Ces libellés sont localisés ici et marqués
+ * « notranslate » à l'affichage.
+ */
+const CATEGORY_LABELS: Record<Language, Record<string, string>> = {
+  fr: { All: 'Toutes', SUV: 'SUV', Berline: 'Berline', Coupé: 'Coupé', Cabriolet: 'Cabriolet', Break: 'Break', Citadine: 'Citadine', Utilitaire: 'Utilitaire', Supercar: 'Supercar' },
+  en: { All: 'All', SUV: 'SUV', Berline: 'Sedan', Coupé: 'Coupé', Cabriolet: 'Convertible', Break: 'Estate', Citadine: 'City car', Utilitaire: 'Van', Supercar: 'Supercar' },
+  de: { All: 'Alle', SUV: 'SUV', Berline: 'Limousine', Coupé: 'Coupé', Cabriolet: 'Cabriolet', Break: 'Kombi', Citadine: 'Kleinwagen', Utilitaire: 'Transporter', Supercar: 'Supersportwagen' },
+  es: { All: 'Todas', SUV: 'SUV', Berline: 'Berlina', Coupé: 'Cupé', Cabriolet: 'Descapotable', Break: 'Familiar', Citadine: 'Urbano', Utilitaire: 'Furgoneta', Supercar: 'Superdeportivo' },
+  pt: { All: 'Todas', SUV: 'SUV', Berline: 'Berlina', Coupé: 'Coupé', Cabriolet: 'Conversível', Break: 'Station wagon', Citadine: 'Citadino', Utilitaire: 'Furgão', Supercar: 'Superesportivo' },
+  nl: { All: 'Alle', SUV: 'SUV', Berline: 'Sedan', Coupé: 'Coupé', Cabriolet: 'Cabriolet', Break: 'Stationwagen', Citadine: 'Stadsauto', Utilitaire: 'Bestelwagen', Supercar: 'Supercar' },
+};
+
+const FUEL_LABELS: Record<Language, Record<string, string>> = {
+  fr: { All: 'Tous les carburants', Essence: 'Essence', Diesel: 'Diesel', Hybride: 'Hybride', Électrique: 'Électrique', GPL: 'GPL', Ethanol: 'Éthanol' },
+  en: { All: 'All fuels', Essence: 'Petrol', Diesel: 'Diesel', Hybride: 'Hybrid', Électrique: 'Electric', GPL: 'LPG', Ethanol: 'Ethanol' },
+  de: { All: 'Alle Kraftstoffe', Essence: 'Benzin', Diesel: 'Diesel', Hybride: 'Hybrid', Électrique: 'Elektro', GPL: 'Autogas', Ethanol: 'Ethanol' },
+  es: { All: 'Todos los carburantes', Essence: 'Gasolina', Diesel: 'Diésel', Hybride: 'Híbrido', Électrique: 'Eléctrico', GPL: 'GLP', Ethanol: 'Etanol' },
+  pt: { All: 'Todos os combustíveis', Essence: 'Gasolina', Diesel: 'Diesel', Hybride: 'Híbrido', Électrique: 'Elétrico', GPL: 'GPL', Ethanol: 'Etanol' },
+  nl: { All: 'Alle brandstoffen', Essence: 'Benzine', Diesel: 'Diesel', Hybride: 'Hybride', Électrique: 'Elektrisch', GPL: 'LPG', Ethanol: 'Ethanol' },
+};
+
+const TRANSMISSION_LABELS: Record<Language, Record<string, string>> = {
+  fr: { All: 'Toutes', Manuelle: 'Manuelle', Automatique: 'Automatique', Séquentielle: 'Séquentielle' },
+  en: { All: 'All', Manuelle: 'Manual', Automatique: 'Automatic', Séquentielle: 'Sequential' },
+  de: { All: 'Alle', Manuelle: 'Schaltgetriebe', Automatique: 'Automatik', Séquentielle: 'Sequenziell' },
+  es: { All: 'Todas', Manuelle: 'Manual', Automatique: 'Automático', Séquentielle: 'Secuencial' },
+  pt: { All: 'Todas', Manuelle: 'Manual', Automatique: 'Automática', Séquentielle: 'Sequencial' },
+  nl: { All: 'Alle', Manuelle: 'Handgeschakeld', Automatique: 'Automatisch', Séquentielle: 'Sequentieel' },
+};
+
+export function localizeCategory(category: string, lang: Language = 'fr'): string {
+  return CATEGORY_LABELS[lang]?.[category] ?? category;
+}
+
+export function localizeFuel(fuel: string, lang: Language = 'fr'): string {
+  return FUEL_LABELS[lang]?.[fuel] ?? fuel;
+}
+
+export function localizeTransmission(transmission: string, lang: Language = 'fr'): string {
+  return TRANSMISSION_LABELS[lang]?.[transmission] ?? transmission;
+}
+
 export function formatPrice(amountInEUR: number, currency: Currency = 'EUR'): string {
   const info = CURRENCY_RATES[currency] || CURRENCY_RATES.EUR;
   const num = typeof amountInEUR === 'number' && !isNaN(amountInEUR) ? amountInEUR : 0;

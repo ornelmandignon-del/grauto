@@ -15,65 +15,26 @@ export const SUPPORTED_LANGUAGES: LanguageOption[] = [
   { code: 'nl', label: 'NL', name: 'Nederlands' },
 ];
 
+const FALLBACK_LANGUAGE: Language = 'fr';
 const GOOGLE_COOKIE_NAME = 'googtrans';
+const MAX_ATTEMPTS = 40; // 40 × 150 ms = 6 s d'attente au maximum.
 
-const LANG_MAP: Record<string, Language> = {
-  fr: 'fr',
-  en: 'en',
-  de: 'de',
-  es: 'es',
-  pt: 'pt',
-  nl: 'nl',
-};
-
-export function detectBrowserLanguage(): Language {
-  try {
-    if (typeof navigator === 'undefined') return 'fr';
-
-    const codes: string[] = [];
-
-    // Build a flat list of BCP-47 language subtags the browser offers.
-    const rawList: (string | undefined)[] = navigator.languages
-      ? navigator.languages.flatMap((l) => [l, navigator.language])
-      : [navigator.language, (navigator as any).userLanguage ?? (navigator as any).browserLanguage ?? 'fr'];
-
-    for (const raw of rawList ?? []) {
-      if (!raw) continue;
-      const tag = raw.toLowerCase().trim();
-      if (!tag) continue;
-
-      // Split into subtags; treat the string as a whole too.
-      const parts = tag.split('-');
-      const seen = new Set<string>();
-      seen.add(tag);
-      seen.add(parts[0]);
-      for (const p of parts) {
-        seen.add(p);
-      }
-
-      for (const subtag of seen) {
-        const mapped = LANG_MAP[subtag];
-        if (mapped && !codes.includes(mapped)) {
-          codes.push(mapped);
-        }
-      }
-
-      // Non-normalized full tag such as "fr-CA" without subtag match — map directly.
-      for (const [key, value] of Object.entries(LANG_MAP)) {
-        if (tag.startsWith(key + '-') && !codes.includes(value)) {
-          codes.push(value);
-        }
-      }
-    }
-
-    return (Array.from(new Set(codes))[0] ?? 'fr') as Language;
-  } catch (err) {
-    console.warn('Browser language detection error:', err);
-    return 'fr';
-  }
+function isSupportedLanguage(value: string | null | undefined): value is Language {
+  return !!value && SUPPORTED_LANGUAGES.some((lang) => lang.code === value);
 }
 
-/** Enregistre le choix explicite de l'utilisateur (change le sélecteur de langue). */
+/** Langue du navigateur (ex. « en-GB » → « en »), français par défaut. */
+export function detectBrowserLanguage(): Language {
+  if (typeof navigator === 'undefined') return FALLBACK_LANGUAGE;
+  const tags = navigator.languages?.length ? navigator.languages : [navigator.language];
+  for (const tag of tags) {
+    const code = (tag || '').toLowerCase().split('-')[0];
+    if (isSupportedLanguage(code)) return code;
+  }
+  return FALLBACK_LANGUAGE;
+}
+
+/** Enregistre le choix explicite de l'utilisateur (sélecteur de langue). */
 export function saveSelectedLanguage(targetLang: Language): void {
   try {
     localStorage.setItem('grauto_selected_language', targetLang);
@@ -82,114 +43,82 @@ export function saveSelectedLanguage(targetLang: Language): void {
   }
 }
 
-// Empêche deux applications rapides de se croiser (ex. EN puis FR).
-let applySequence = 0;
-
-/** Langue au démarrage :
- * 1. la langue choisie par l'utilisateur (sélecteur de langue) ;
- * 2. sinon la langue du navigateur, détectée automatiquement ;
- * 3. sinon le français.
- */
+/** Langue au démarrage : choix enregistré, sinon langue du navigateur, sinon français. */
 export function getSavedOrDetectedLanguage(): Language {
   try {
     const saved = localStorage.getItem('grauto_selected_language');
-    if (saved && SUPPORTED_LANGUAGES.some((l) => l.code === saved)) {
-      return saved as Language;
-    }
+    if (isSupportedLanguage(saved)) return saved;
   } catch {
     // Stockage indisponible : on passe à la détection du navigateur.
   }
-
   return detectBrowserLanguage();
 }
 
+// Empêche deux applications rapides de se croiser (ex. EN puis FR).
+let applySequence = 0;
+
 /**
  * Applique la langue choisie à toute la page avec Google Translate.
- *
- * Le menu caché de Google Translate (.goog-te-combo) est la seule commande
- * fiable : on sélectionne la langue voulue puis on déclenche « change ».
- * Pour le français (langue d'origine), il faut aussi sélectionner « fr » :
- * remettre la valeur à vide ne rétablit pas le texte d'origine.
+ * Le menu caché du widget (.goog-te-combo) est la seule commande fiable :
+ * on lui donne la langue voulue puis on déclenche « change ».
  */
 export function applyGoogleTranslation(targetLang: Language): Promise<boolean> {
-  return new Promise((resolve) => {
-    const sequence = ++applySequence;
+  const sequence = ++applySequence;
 
-    // Set document metadata
-    document.documentElement.lang = targetLang;
-    document.documentElement.dir = 'ltr';
+  document.documentElement.lang = targetLang;
+  setGoogleTranslateCookie(targetLang);
 
-    // Set Google Translate cookie
-    setGoogleTranslateCookie(targetLang);
-
-    // Make sure Google Translate is loaded
-    ensureGoogleTranslateScriptLoaded().then(() => {
-      let attempts = 0;
-      const maxAttempts = 40; // 40 * 150ms = 6.0s max wait
-
-      const tryApply = () => {
-        // Une demande plus récente a pris le dessus : on abandonne celle-ci.
-        if (sequence !== applySequence) {
+  return ensureGoogleTranslateScriptLoaded().then(
+    (loaded) =>
+      new Promise<boolean>((resolve) => {
+        if (!loaded) {
           resolve(false);
           return;
         }
 
-        attempts++;
-        const select = document.querySelector<HTMLSelectElement>('.goog-te-combo');
-        const hasOption = !!select?.querySelector(`option[value="${targetLang}"]`);
-
-        if (select && hasOption) {
-          // Le widget doit voir un changement : on repasse par une autre valeur si besoin.
-          if (select.value === targetLang) {
-            select.value = 'de';
+        let attempts = 0;
+        const tryApply = () => {
+          // Une demande plus récente a pris le dessus : on abandonne celle-ci.
+          if (sequence !== applySequence) {
+            resolve(false);
+            return;
           }
-          select.value = targetLang;
-          select.dispatchEvent(new Event('change', { bubbles: true }));
-          select.dispatchEvent(new Event('input', { bubbles: true }));
-          resolve(true);
-          return;
-        }
 
-        // Pour le français, pas de menu disponible : la page est déjà en français.
-        if (targetLang === 'fr' && attempts >= 8) {
-          resolve(true);
-          return;
-        }
+          attempts++;
+          const select = document.querySelector<HTMLSelectElement>('.goog-te-combo');
+          if (select && select.querySelector(`option[value="${targetLang}"]`)) {
+            select.value = targetLang;
+            select.dispatchEvent(new Event('change', { bubbles: true }));
+            resolve(true);
+            return;
+          }
 
-        if (attempts < maxAttempts) {
-          setTimeout(tryApply, 150);
-        } else {
-          resolve(false);
-        }
-      };
+          // Le français est la langue d'origine : sans menu, la page est déjà correcte.
+          if (targetLang === 'fr' && attempts >= 8) {
+            resolve(true);
+            return;
+          }
 
-      tryApply();
-    });
-  });
+          if (attempts < MAX_ATTEMPTS) setTimeout(tryApply, 150);
+          else resolve(false);
+        };
+
+        tryApply();
+      }),
+  );
 }
 
-function setGoogleTranslateCookie(langCode: string) {
+/** Cookie lu par Google Translate au chargement : évite un retour au français au rechargement. */
+function setGoogleTranslateCookie(langCode: Language): void {
   try {
-    const host = window.location.hostname;
-    const cookieValue = langCode === 'fr' ? '/fr/fr' : `/fr/${langCode}`;
-
-    // Set for root path
-    document.cookie = `${GOOGLE_COOKIE_NAME}=${cookieValue}; path=/;`;
-
-    // Set for current domain
-    if (host && host !== 'localhost') {
-      document.cookie = `${GOOGLE_COOKIE_NAME}=${cookieValue}; path=/; domain=${host};`;
-      const parts = host.split('.');
-      if (parts.length > 2) {
-        const rootDomain = '.' + parts.slice(-2).join('.');
-        document.cookie = `${GOOGLE_COOKIE_NAME}=${cookieValue}; path=/; domain=${rootDomain};`;
-      }
-    }
+    const value = langCode === 'fr' ? '/fr/fr' : `/fr/${langCode}`;
+    document.cookie = `${GOOGLE_COOKIE_NAME}=${value}; path=/; max-age=31536000; SameSite=Lax`;
   } catch {
-    // Ignore cookie write errors in restrictive environments
+    // Écriture de cookie refusée : la traduction reste appliquée pour la page en cours.
   }
 }
 
+/** Charge le script Google Translate et crée le widget caché une seule fois. */
 export function ensureGoogleTranslateScriptLoaded(): Promise<boolean> {
   return new Promise((resolve) => {
     if (typeof window === 'undefined') {
@@ -197,8 +126,7 @@ export function ensureGoogleTranslateScriptLoaded(): Promise<boolean> {
       return;
     }
 
-    const existingScript = document.querySelector('script[src*="translate.google.com"]');
-    if (existingScript) {
+    if (document.querySelector('script[src*="translate.google.com"]')) {
       resolve(true);
       return;
     }
@@ -212,11 +140,11 @@ export function ensureGoogleTranslateScriptLoaded(): Promise<boolean> {
     (window as any).googleTranslateElementInit = () => {
       try {
         const w = window as any;
-        if (w.google && w.google.translate && w.google.translate.TranslateElement) {
+        if (w.google?.translate?.TranslateElement) {
           new w.google.translate.TranslateElement(
             {
               pageLanguage: 'fr',
-              includedLanguages: 'fr,en,de,es,pt,nl',
+              includedLanguages: SUPPORTED_LANGUAGES.map((lang) => lang.code).join(','),
               autoDisplay: false,
             },
             'google_translate_element',
@@ -228,32 +156,10 @@ export function ensureGoogleTranslateScriptLoaded(): Promise<boolean> {
     };
 
     const script = document.createElement('script');
-    script.type = 'text/javascript';
     script.src = 'https://translate.google.com/translate_a/element.js?cb=googleTranslateElementInit';
     script.async = true;
     script.onload = () => resolve(true);
     script.onerror = () => resolve(false);
     document.head.appendChild(script);
-  });
-}
-
-/** Vérifie que Google Translate est chargé et que le sélecteur de langue est prêt. */
-export function isTranslationReady(targetLang: Language): Promise<boolean> {
-  return new Promise((resolve) => {
-    const w = window as any;
-    if (!(w.google && w.google.translate && w.google.translate.TranslateElement)) {
-      resolve(false);
-      return;
-    }
-
-    ensureGoogleTranslateScriptLoaded().then(() => {
-      const select = document.querySelector('.goog-te-combo') as HTMLSelectElement | null;
-      if (!select) {
-        resolve(false);
-        return;
-      }
-      const hasOption = !!select.querySelector(`option[value="${targetLang}"]`);
-      resolve(hasOption);
-    });
   });
 }

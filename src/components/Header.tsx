@@ -164,8 +164,11 @@ export const Header: React.FC<HeaderProps> = ({
             <BrandLogo size="md" variant="adaptive" />
             <div className="min-w-0">
               <div className="flex items-center gap-1 sm:gap-1.5 flex-nowrap min-w-0">
-                <span className="text-base xs:text-lg sm:text-xl font-semibold tracking-tight text-slate-900 font-sans truncate">
-                  GRAU<span className="text-slate-900 font-normal">TOMOBILE</span>
+                <span
+                  translate="no"
+                  className="notranslate text-base xs:text-lg sm:text-xl font-semibold tracking-tight text-slate-900 font-sans truncate"
+                >
+                  GRAUTOMOBILE
                 </span>
                 <span className="hidden sm:inline-block bg-slate-100 text-slate-700 text-[9px] font-medium px-1.5 py-0.2 rounded uppercase shrink-0">
                   AUTO

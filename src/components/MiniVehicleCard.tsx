@@ -9,7 +9,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { Vehicle, Currency, Language } from '../types';
-import { formatPrice, localizeCondition } from '../utils/formatters';
+import { formatPrice, localizeCategory, localizeCondition, localizeFuel } from '../utils/formatters';
 
 interface MiniVehicleCardProps {
   vehicle: Vehicle;
@@ -141,7 +141,9 @@ export const MiniVehicleCard: React.FC<MiniVehicleCardProps> = ({
 
         {/* Category overlay */}
         <div className="absolute bottom-2 left-2.5 right-12 z-10">
-          <p className="text-[10px] font-normal text-white/80 uppercase tracking-wider">{vehicle.category}</p>
+          <p translate="no" className="notranslate text-[10px] font-normal text-white/80 uppercase tracking-wider">
+            {localizeCategory(vehicle.category, language)}
+          </p>
         </div>
       </div>
 
@@ -160,7 +162,9 @@ export const MiniVehicleCard: React.FC<MiniVehicleCardProps> = ({
             <span className="text-slate-300">·</span>
             <span>{(vehicle.specs?.mileage ?? 0).toLocaleString()} km</span>
             <span className="text-slate-300">·</span>
-            <span>{vehicle.specs.fuel}</span>
+            <span translate="no" className="notranslate">
+              {localizeFuel(vehicle.specs.fuel, language)}
+            </span>
             <span className="text-slate-300">·</span>
             <span className="text-slate-800 font-medium">{vehicle.specs.powerHP} ch</span>
           </div>

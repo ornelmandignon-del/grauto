@@ -34,7 +34,14 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import { Vehicle, Currency, Language } from '../types';
-import { formatPrice, formatMileage, calculateMonthlyPayment } from '../utils/formatters';
+import {
+  formatPrice,
+  formatMileage,
+  calculateMonthlyPayment,
+  localizeCategory,
+  localizeFuel,
+  localizeTransmission,
+} from '../utils/formatters';
 import { VehicleHistoryTracker } from './VehicleHistoryTracker';
 import { generateVehicleSummaryPDF } from '../utils/generateVehicleSummaryPDF';
 import { VehiclePriceEstimatorCard } from './VehiclePriceEstimatorCard';
@@ -187,7 +194,10 @@ export const VehicleDetailModal: React.FC<VehicleDetailModalProps> = ({
               <div className="min-w-0 flex-1 basis-full sm:basis-auto">
                 <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
                   <span className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">
-                    {vehicle.specs.brand} • {vehicle.category}
+                    {vehicle.specs.brand} •{' '}
+                    <span translate="no" className="notranslate">
+                      {localizeCategory(vehicle.category, language)}
+                    </span>
                   </span>
                   {vehicle.isVerified && (
                     <span className="hidden sm:flex bg-emerald-50 text-emerald-700 text-[10px] font-bold px-2 py-0.5 rounded-md items-center gap-1">
@@ -639,14 +649,20 @@ export const VehicleDetailModal: React.FC<VehicleDetailModalProps> = ({
                             </div>
                             <div className="bg-slate-50 p-3 sm:p-3.5 rounded-xl">
                               <span className="text-slate-500 font-medium uppercase block text-[10px]">Carburant</span>
-                              <span className="font-bold text-slate-950 text-sm mt-0.5 block">
-                                {vehicle.specs.fuel}
+                              <span
+                                translate="no"
+                                className="notranslate font-bold text-slate-950 text-sm mt-0.5 block"
+                              >
+                                {localizeFuel(vehicle.specs.fuel, language)}
                               </span>
                             </div>
                             <div className="bg-slate-50 p-3 sm:p-3.5 rounded-xl">
                               <span className="text-slate-500 font-medium uppercase block text-[10px]">Boîte</span>
-                              <span className="font-bold text-slate-950 text-sm mt-0.5 block">
-                                {vehicle.specs.transmission}
+                              <span
+                                translate="no"
+                                className="notranslate font-bold text-slate-950 text-sm mt-0.5 block"
+                              >
+                                {localizeTransmission(vehicle.specs.transmission, language)}
                               </span>
                             </div>
                             <div className="bg-slate-50 p-3 sm:p-3.5 rounded-xl">
@@ -1066,8 +1082,11 @@ export const VehicleDetailModal: React.FC<VehicleDetailModalProps> = ({
                                   className="w-full h-full object-cover group-hover:scale-103 transition duration-300"
                                   referrerPolicy="no-referrer"
                                 />
-                                <div className="absolute top-2 right-2 bg-black/70 text-white text-[10px] font-bold px-2 py-0.5 rounded backdrop-blur">
-                                  {simVeh.category}
+                                <div
+                                  translate="no"
+                                  className="notranslate absolute top-2 right-2 bg-black/70 text-white text-[10px] font-bold px-2 py-0.5 rounded backdrop-blur"
+                                >
+                                  {localizeCategory(simVeh.category, language)}
                                 </div>
                               </div>
 

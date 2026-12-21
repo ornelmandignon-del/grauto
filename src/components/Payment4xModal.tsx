@@ -16,8 +16,8 @@ import {
   Upload,
   FileCheck,
 } from 'lucide-react';
-import { Vehicle, Currency } from '../types';
-import { formatPrice } from '../utils/formatters';
+import { Vehicle, Currency, Language } from '../types';
+import { formatPrice, localizeCondition } from '../utils/formatters';
 import { calculate4xSchedule, getAdminBankDetails, save4xOrder, Order4x, BankDetails } from '../utils/payment4x';
 import { fetchActiveUser4x, pushActiveUser4x } from '../services/clientState';
 import { CHECKOUT_DISABLED_MESSAGE, CHECKOUT_DISABLED_TITLE, CHECKOUT_ENABLED } from '../config/features';
@@ -26,6 +26,7 @@ import { ModalActions } from './ModalActions';
 export interface Payment4xModalProps {
   vehicle: Vehicle | null;
   currency: Currency;
+  language?: Language;
   isOpen: boolean;
   onClose: () => void;
   onOrderCreated?: (order: Order4x) => void;
@@ -39,6 +40,7 @@ export const Payment4xModal: React.FC<Payment4xModalProps> = (props) => (
 const Payment4xModalImpl: React.FC<Payment4xModalProps> = ({
   vehicle,
   currency,
+  language = 'fr',
   isOpen,
   onClose,
   onOrderCreated,
@@ -349,8 +351,11 @@ const Payment4xModalImpl: React.FC<Payment4xModalProps> = ({
                   className="w-16 h-12 object-cover rounded-xl shrink-0"
                 />
                 <div className="min-w-0 flex-1">
-                  <span className="text-[10px] bg-slate-100 text-slate-900 font-black px-2 py-0.5 rounded uppercase">
-                    {vehicle.condition}
+                  <span
+                    translate="no"
+                    className="notranslate text-[10px] bg-slate-100 text-slate-900 font-black px-2 py-0.5 rounded uppercase"
+                  >
+                    {localizeCondition(vehicle.condition, language)}
                   </span>
                   <h4 className="text-xs sm:text-sm font-black text-slate-900 truncate mt-1">{vehicle.title}</h4>
                   <div className="flex items-center gap-2 mt-0.5 text-[11px] text-slate-500 font-bold">

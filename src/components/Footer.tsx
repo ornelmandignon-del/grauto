@@ -83,7 +83,9 @@ export const Footer: React.FC<FooterProps> = ({
           <div className="lg:col-span-2 space-y-4">
             <div className="flex items-center space-x-2.5 rtl:space-x-reverse">
               <BrandLogo size="md" variant="dark" />
-              <span className="font-black text-xl text-slate-900 tracking-tight">GRAUTOMOBILE</span>
+              <span translate="no" className="notranslate font-black text-xl text-slate-900 tracking-tight">
+                GRAUTOMOBILE
+              </span>
             </div>
 
             <p className="text-slate-600 leading-relaxed max-w-sm">

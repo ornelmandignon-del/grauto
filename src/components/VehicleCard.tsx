@@ -17,7 +17,7 @@ import {
   ChevronRight,
 } from 'lucide-react';
 import { Vehicle, Currency, Language } from '../types';
-import { formatPrice, localizeCondition } from '../utils/formatters';
+import { formatPrice, localizeCategory, localizeCondition, localizeFuel, localizeTransmission } from '../utils/formatters';
 
 interface VehicleCardProps {
   vehicle: Vehicle;
@@ -182,7 +182,13 @@ export const VehicleCard: React.FC<VehicleCardProps> = ({
             <div className="flex items-center gap-1.5 text-xs text-slate-500">
               <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
               <span className="leading-snug">
-                {vehicle.category} · {vehicle.location?.city || 'France'}
+                <span translate="no" className="notranslate">
+                  {localizeCategory(vehicle.category, language)}
+                </span>{' '}
+                ·{' '}
+                <span translate="no" className="notranslate">
+                  {vehicle.location?.city || 'France'}
+                </span>
                 {vehicle.location?.zipCode ? ` (${vehicle.location.zipCode})` : ''}
               </span>
             </div>
@@ -199,11 +205,15 @@ export const VehicleCard: React.FC<VehicleCardProps> = ({
               </span>
               <span className="inline-flex items-center gap-1">
                 <Fuel className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                {vehicle.specs.fuel}
+                <span translate="no" className="notranslate">
+                  {localizeFuel(vehicle.specs.fuel, language)}
+                </span>
               </span>
               <span className="inline-flex items-center gap-1">
                 <Cog className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                {vehicle.specs.transmission}
+                <span translate="no" className="notranslate">
+                  {localizeTransmission(vehicle.specs.transmission, language)}
+                </span>
               </span>
               <span className="inline-flex items-center gap-1">
                 <Zap className="w-3.5 h-3.5 text-slate-400 shrink-0" />
@@ -408,7 +418,9 @@ export const VehicleCard: React.FC<VehicleCardProps> = ({
 
         {/* Category overlay */}
         <div className="absolute bottom-2 left-2.5 right-12 z-10">
-          <p className="text-[10px] font-normal text-white/80 uppercase tracking-wider">{vehicle.category}</p>
+          <p translate="no" className="notranslate text-[10px] font-normal text-white/80 uppercase tracking-wider">
+            {localizeCategory(vehicle.category, language)}
+          </p>
         </div>
       </div>
 
@@ -433,7 +445,9 @@ export const VehicleCard: React.FC<VehicleCardProps> = ({
             </span>
             <span className="inline-flex items-center gap-1">
               <Fuel className="w-3 h-3 text-slate-400 shrink-0" />
-              {vehicle.specs.fuel}
+              <span translate="no" className="notranslate">
+                {localizeFuel(vehicle.specs.fuel, language)}
+              </span>
             </span>
             <span className="inline-flex items-center gap-1">
               <Zap className="w-3 h-3 text-slate-400 shrink-0" />

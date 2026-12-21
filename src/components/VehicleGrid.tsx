@@ -4,7 +4,14 @@ import { LayoutGrid, List, X, SearchX, Plus, Heart, Cloud, Car, ArrowRight } fro
 import { Vehicle, Currency, Language, VehicleFilter } from '../types';
 import { VehicleCard } from './VehicleCard';
 import { getCategoryLucideIcon } from './BrandCategoryGrid';
-import { DICTIONARY, formatPrice } from '../utils/formatters';
+import {
+  DICTIONARY,
+  formatPrice,
+  localizeCategory,
+  localizeCondition,
+  localizeFuel,
+  localizeTransmission,
+} from '../utils/formatters';
 
 interface VehicleGridProps {
   vehicles: Vehicle[];
@@ -143,16 +150,58 @@ export const VehicleGrid: React.FC<VehicleGridProps> = ({
     }));
   };
 
+  // Libellé localisé et non retraduit par Google Translate.
+  const fixedLabel = (value: string) => (
+    <span translate="no" className="notranslate">
+      {value}
+    </span>
+  );
+
   // Count active filter pills
-  const activePills: { key: keyof VehicleFilter; label: string }[] = [];
+  const activePills: { key: keyof VehicleFilter; label: React.ReactNode }[] = [];
   if (filters.brand && filters.brand !== 'All') activePills.push({ key: 'brand', label: `Marque: ${filters.brand}` });
   if (filters.category && filters.category !== 'All')
-    activePills.push({ key: 'category', label: `Catégorie: ${filters.category}` });
+    activePills.push({
+      key: 'category',
+      label: (
+        <>
+          Catégorie:{' '}
+          {fixedLabel(
+            String(filters.category)
+              .split(',')
+              .map((name) => localizeCategory(name.trim(), language))
+              .join(', '),
+          )}
+        </>
+      ),
+    });
   if (filters.condition && filters.condition !== 'All')
-    activePills.push({ key: 'condition', label: `État: ${filters.condition}` });
-  if (filters.fuel && filters.fuel !== 'All') activePills.push({ key: 'fuel', label: `Carburant: ${filters.fuel}` });
+    activePills.push({
+      key: 'condition',
+      label: (
+        <>
+          État: {fixedLabel(localizeCondition(String(filters.condition), language))}
+        </>
+      ),
+    });
+  if (filters.fuel && filters.fuel !== 'All')
+    activePills.push({
+      key: 'fuel',
+      label: (
+        <>
+          Carburant: {fixedLabel(localizeFuel(String(filters.fuel), language))}
+        </>
+      ),
+    });
   if (filters.transmission && filters.transmission !== 'All')
-    activePills.push({ key: 'transmission', label: `Boîte: ${filters.transmission}` });
+    activePills.push({
+      key: 'transmission',
+      label: (
+        <>
+          Boîte: {fixedLabel(localizeTransmission(String(filters.transmission), language))}
+        </>
+      ),
+    });
   if (filters.maxPrice) activePills.push({ key: 'maxPrice', label: `Max: ${formatPrice(filters.maxPrice, currency)}` });
   if (filters.city && filters.city !== 'All') activePills.push({ key: 'city', label: `Ville: ${filters.city}` });
 
@@ -206,7 +255,13 @@ export const VehicleGrid: React.FC<VehicleGridProps> = ({
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white p-4 sm:p-5 rounded-2xl shadow-xs">
           <div>
             <h2 className="text-lg sm:text-xl font-medium text-slate-900 flex items-center gap-2.5">
-              {singleCategory ? `Catégorie : ${singleCategory}` : 'Annonces Disponibles'}
+              {singleCategory ? (
+                <>
+                  Catégorie : {fixedLabel(localizeCategory(singleCategory, language))}
+                </>
+              ) : (
+                'Annonces Disponibles'
+              )}
               <span className="text-xs text-slate-600 font-normal">{vehicles.length}</span>
               {showFavoritesOnly && (
                 <div className="inline-flex items-center gap-2 ml-2">
@@ -336,7 +391,9 @@ export const VehicleGrid: React.FC<VehicleGridProps> = ({
                       <span className="w-8 h-8 rounded-xl bg-slate-900 text-white flex items-center justify-center shrink-0">
                         <CategoryIcon className="w-4 h-4" />
                       </span>
-                      {group.category}
+                      <span translate="no" className="notranslate">
+                        {localizeCategory(group.category, language)}
+                      </span>
                       <span className="text-xs text-slate-500 font-normal">
                         {group.count} annonce{group.count > 1 ? 's' : ''}
                       </span>

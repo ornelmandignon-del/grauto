@@ -1281,10 +1281,18 @@ function triggerSavedSearchAlerts(vehicle: Vehicle) {
     if (c.maxPrice && vehicle.price > c.maxPrice) return;
     if (c.minPrice && vehicle.price < c.minPrice) return;
     if (c.maxMileage && vehicle.specs.mileage > c.maxMileage) return;
+    if (c.minYear && vehicle.specs.year < c.minYear) return;
+    if (c.maxYear && vehicle.specs.year > c.maxYear) return;
     if (c.city && c.city !== 'All' && vehicle.location.city.toLowerCase() !== c.city.toLowerCase()) return;
-    if (c.searchQuery) {
-      const q = c.searchQuery.toLowerCase();
-      const match = vehicle.title.toLowerCase().includes(q) || vehicle.description.toLowerCase().includes(q);
+    if (c.searchQuery && c.searchQuery.trim()) {
+      // Même périmètre que la recherche par mot-clé du catalogue (/api/vehicles).
+      const q = c.searchQuery.trim().toLowerCase();
+      const match =
+        vehicle.title.toLowerCase().includes(q) ||
+        vehicle.specs.brand.toLowerCase().includes(q) ||
+        vehicle.specs.model.toLowerCase().includes(q) ||
+        vehicle.description.toLowerCase().includes(q) ||
+        vehicle.location.city.toLowerCase().includes(q);
       if (!match) return;
     }
 

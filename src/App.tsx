@@ -1118,6 +1118,11 @@ export default function App() {
             }}
             onReset={() => setFilters({ condition: 'All', sortBy: 'recent' })}
             onOpenFilters={() => setIsFiltersDrawerOpen(true)}
+            onSaveSearch={() => {
+              setAlertTargetVehicle(null);
+              setIsCreateAlertOpen(true);
+            }}
+            onRevealResults={() => requestResultsScroll()}
           />
 
           <AdvancedFiltersDrawer
@@ -1138,6 +1143,7 @@ export default function App() {
           <CategoryShowcase
             vehicles={catalogueVehicles.length > 0 ? catalogueVehicles : vehicles}
             activeCategory={filters.category}
+            language={language}
             onSelect={(category) => {
               requestResultsScroll();
               setFilters((prev) => ({ ...prev, category: category as VehicleFilter['category'] }));
@@ -1336,6 +1342,7 @@ export default function App() {
         <LazyPayment4xModal
           vehicle={payment4xTargetVehicle}
           currency={currency}
+          language={language}
           isOpen={payment4xTargetVehicle !== null}
           onClose={() => setPayment4xTargetVehicle(null)}
           onOrderCreated={(order) => {
@@ -1354,6 +1361,7 @@ export default function App() {
         vehicle={alertTargetVehicle}
         searchFilter={filters}
         currency={currency}
+        language={language}
         accountEmail={authSession?.user?.email ?? null}
         onAlertCreated={(newAlert) => {
           setAlerts((prev) => [newAlert, ...prev]);
@@ -1415,6 +1423,7 @@ export default function App() {
         vehicles={vehicles.filter((v) => compareSet.has(v.id))}
         allAvailableVehicles={vehicles}
         currency={currency}
+        language={language}
         onSelectVehicle={handleSelectVehicle}
         onRemoveVehicle={(id) => handleToggleCompare(id)}
         onAddVehicleToCompare={(v) => handleToggleCompare(v.id)}
