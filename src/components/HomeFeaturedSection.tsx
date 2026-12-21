@@ -60,19 +60,21 @@ export const HomeFeaturedSection: React.FC<HomeFeaturedSectionProps> = ({
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 auto-rows-fr gap-3 sm:gap-4">
-        {vehicles.slice(0, 4).map((vehicle) => (
-          <VehicleCard
-            key={vehicle.id}
-            vehicle={vehicle}
-            currency={currency}
-            language={language}
-            isFavorite={favoritesSet.has(vehicle.id)}
-            isCompared={compareSet.has(vehicle.id)}
-            onToggleFavorite={onToggleFavorite}
-            onToggleCompare={onToggleCompare}
-            onSelectVehicle={onSelectVehicle}
-            onStartChat={onStartChat}
-          />
+        {vehicles.slice(0, 4).map((vehicle, index) => (
+          // Sur téléphone, deux annonces suffisent : les suivantes n'apparaissent qu'à partir de sm.
+          <div key={vehicle.id} className={index >= 2 ? 'hidden sm:block' : ''}>
+            <VehicleCard
+              vehicle={vehicle}
+              currency={currency}
+              language={language}
+              isFavorite={favoritesSet.has(vehicle.id)}
+              isCompared={compareSet.has(vehicle.id)}
+              onToggleFavorite={onToggleFavorite}
+              onToggleCompare={onToggleCompare}
+              onSelectVehicle={onSelectVehicle}
+              onStartChat={onStartChat}
+            />
+          </div>
         ))}
       </div>
     </section>

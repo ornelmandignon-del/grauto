@@ -1,21 +1,24 @@
-import { Language } from '../types';
+import type { Language } from '../types';
 
 export interface LanguageOption {
   code: Language;
   label: string;
   name: string;
+  /** Nom anglais (sert à reconnaître « English », « Dutch »… dans le navigateur). */
+  englishName: string;
 }
 
 export const SUPPORTED_LANGUAGES: LanguageOption[] = [
-  { code: 'fr', label: 'FR', name: 'Français' },
-  { code: 'en', label: 'EN', name: 'English' },
-  { code: 'de', label: 'DE', name: 'Deutsch' },
-  { code: 'es', label: 'ES', name: 'Español' },
-  { code: 'pt', label: 'PT', name: 'Português' },
-  { code: 'nl', label: 'NL', name: 'Nederlands' },
+  { code: 'fr', label: 'FR', name: 'Français', englishName: 'French' },
+  { code: 'en', label: 'EN', name: 'English', englishName: 'English' },
+  { code: 'de', label: 'DE', name: 'Deutsch', englishName: 'German' },
+  { code: 'es', label: 'ES', name: 'Español', englishName: 'Spanish' },
+  { code: 'pt', label: 'PT', name: 'Português', englishName: 'Portuguese' },
+  { code: 'nl', label: 'NL', name: 'Nederlands', englishName: 'Dutch' },
 ];
 
 const FALLBACK_LANGUAGE: Language = 'fr';
+const STORAGE_KEY = 'grauto_selected_language';
 const GOOGLE_COOKIE_NAME = 'googtrans';
 const MAX_ATTEMPTS = 40; // 40 × 150 ms = 6 s d'attente au maximum.
 
@@ -23,13 +26,33 @@ function isSupportedLanguage(value: string | null | undefined): value is Languag
   return !!value && SUPPORTED_LANGUAGES.some((lang) => lang.code === value);
 }
 
-/** Langue du navigateur (ex. « en-GB » → « en »), français par défaut. */
+// Noms de langue (anglais et natif) → code de base.
+const LANGUAGE_NAME_TO_CODE: Record<string, Language> = SUPPORTED_LANGUAGES.reduce(
+  (map, lang) => {
+    map[lang.englishName.toLowerCase()] = lang.code;
+    map[lang.name.toLowerCase()] = lang.code;
+    return map;
+  },
+  {} as Record<string, Language>,
+);
+
+/** « en-GB », « en_US », « English », « English (United States) » → code de base. */
+function toBaseLanguageCode(rawTag: string | null | undefined): Language | null {
+  const cleaned = (rawTag || '').trim().toLowerCase().split('(')[0].split(',')[0].trim();
+  if (!cleaned) return null;
+  const byName = LANGUAGE_NAME_TO_CODE[cleaned];
+  if (byName) return byName;
+  const code = cleaned.split(/[-_]/)[0];
+  return isSupportedLanguage(code) ? code : null;
+}
+
+/** Langue du navigateur (ex. « en-GB », « English » → « en »), français par défaut. */
 export function detectBrowserLanguage(): Language {
   if (typeof navigator === 'undefined') return FALLBACK_LANGUAGE;
   const tags = navigator.languages?.length ? navigator.languages : [navigator.language];
   for (const tag of tags) {
-    const code = (tag || '').toLowerCase().split('-')[0];
-    if (isSupportedLanguage(code)) return code;
+    const code = toBaseLanguageCode(tag);
+    if (code) return code;
   }
   return FALLBACK_LANGUAGE;
 }
@@ -37,7 +60,7 @@ export function detectBrowserLanguage(): Language {
 /** Enregistre le choix explicite de l'utilisateur (sélecteur de langue). */
 export function saveSelectedLanguage(targetLang: Language): void {
   try {
-    localStorage.setItem('grauto_selected_language', targetLang);
+    localStorage.setItem(STORAGE_KEY, targetLang);
   } catch {
     // Stockage indisponible : le choix vaut pour la session en cours.
   }
@@ -46,7 +69,7 @@ export function saveSelectedLanguage(targetLang: Language): void {
 /** Langue au démarrage : choix enregistré, sinon langue du navigateur, sinon français. */
 export function getSavedOrDetectedLanguage(): Language {
   try {
-    const saved = localStorage.getItem('grauto_selected_language');
+    const saved = localStorage.getItem(STORAGE_KEY);
     if (isSupportedLanguage(saved)) return saved;
   } catch {
     // Stockage indisponible : on passe à la détection du navigateur.

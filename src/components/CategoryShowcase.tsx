@@ -51,6 +51,8 @@ export const CategoryShowcase: React.FC<CategoryShowcaseProps> = ({ vehicles, ac
     { name: 'All', label: localizeCategory('All', language), count: vehicles.length },
     ...categories.map((c) => ({ ...c, label: localizeCategory(c.name, language) })),
   ];
+  // Nombre impair de catégories : la dernière tuile occupe les deux colonnes sur téléphone.
+  const lastTileSpansWide = categories.length % 2 === 1;
 
   return (
     <section aria-label="Catégories de véhicules" className="max-w-7xl mx-auto px-4 sm:px-6 pt-6 pb-2 w-full">
@@ -71,9 +73,10 @@ export const CategoryShowcase: React.FC<CategoryShowcaseProps> = ({ vehicles, ac
       </div>
 
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7 gap-2.5 sm:gap-3">
-        {tiles.map(({ name, label, count }) => {
+        {tiles.map(({ name, label, count }, index) => {
           const isActive = active === name;
           const image = CATEGORY_IMAGES[name];
+          const spansTwoColumns = name === 'All' || (lastTileSpansWide && index === tiles.length - 1);
           return (
             <button
               key={name}
@@ -82,7 +85,7 @@ export const CategoryShowcase: React.FC<CategoryShowcaseProps> = ({ vehicles, ac
               onClick={() => onSelect(isActive && name !== 'All' ? 'All' : name)}
               aria-pressed={isActive}
               className={`group relative h-28 sm:h-36 overflow-hidden rounded-2xl text-left transition-all ${
-                name === 'All' ? 'col-span-2 sm:col-span-1' : ''
+                spansTwoColumns ? 'col-span-2 sm:col-span-1' : ''
               } ${image ? 'bg-slate-900' : 'bg-slate-800'} ${
                 isActive
                   ? 'ring-2 ring-slate-900 ring-offset-2 ring-offset-white'
