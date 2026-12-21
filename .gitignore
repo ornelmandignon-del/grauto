@@ -17,3 +17,7 @@ coverage/
 # Sauvegardes locales de la base : contiennent toutes les données, jamais versionnées.
 /backups/
 .vercel
+
+# Migration Cloudflare (donnees generees localement)
+.d1-import/
+.wrangler/

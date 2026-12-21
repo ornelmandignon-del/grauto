@@ -1,0 +1,18 @@
+name = "grautoo"
+main = "worker/index.ts"
+compatibility_date = "2026-12-01"
+compatibility_flags = ["nodejs_compat"]
+
+# Base D1 (SQLite) qui remplace Neon. Remplacer database_id apres
+# `npx wrangler d1 create grauto-db` (ou utiliser --local pour le developpement).
+d1_databases = [
+  { binding = "DB", database_name = "grauto-db", database_id = "83456768-42d1-4ca5-9bf4-96c0d6e10ec8", migrations_dir = "migrations" }
+]
+
+# Fichiers statiques construits par Vite (dist/). Les fichiers existants sont
+# servis directement ; le reste passe par le Worker (API, repli SPA).
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+not_found_handling = "none"
+html_handling = "none"

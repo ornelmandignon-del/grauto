@@ -1,0 +1,260 @@
+/**
+ * Socle du Worker Cloudflare GRAUTOMOBILE.
+ *
+ * Routes en lecture seule pour l'instant :
+ *   GET /api/health
+ *   GET /api/vehicles            (filtres et tri, mêmes paramètres que le serveur Express)
+ *   GET /api/vehicles/:id        (identifiant ou slug)
+ *   GET /api/faqs                (FAQ publiées)
+ *   GET /api/media/:id           (photo reconstituée depuis les blocs D1)
+ *
+ * Toute autre route /api répond 404. Les fichiers statiques et le repli SPA
+ * viennent du binding ASSETS (dossier dist/).
+ *
+ * Aucune écriture en base n'est faite ici : pas de compteur de vues, pas
+ * d'authentification, pas de messagerie. Le reste du portage viendra après.
+ */
+
+interface D1PreparedStatement {
+  bind(...values: unknown[]): D1PreparedStatement;
+  all<T = Record<string, unknown>>(): Promise<{ results: T[] }>;
+  first<T = Record<string, unknown>>(): Promise<T | null>;
+}
+
+interface D1Database {
+  prepare(query: string): D1PreparedStatement;
+}
+
+interface AssetsBinding {
+  fetch(request: Request): Promise<Response>;
+}
+
+export interface Env {
+  DB: D1Database;
+  ASSETS: AssetsBinding;
+}
+
+const JSON_HEADERS = { 'content-type': 'application/json; charset=utf-8' };
+
+function json(data: unknown, status = 200): Response {
+  return new Response(JSON.stringify(data), { status, headers: JSON_HEADERS });
+}
+
+/** Contenu d'une colonne BLOB D1, quel que soit le type reçu. */
+function toBytes(value: unknown): Uint8Array {
+  if (value instanceof ArrayBuffer) return new Uint8Array(value);
+  if (ArrayBuffer.isView(value)) {
+    return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+  }
+  if (Array.isArray(value)) return new Uint8Array(value as number[]);
+  return new Uint8Array(0);
+}
+
+interface VehicleFilter {
+  [key: string]: unknown;
+}
+
+/** Même filtrage et même tri que GET /api/vehicles du serveur Express. */
+function filterVehicles(list: any[], query: VehicleFilter): any[] {
+  let result = [...list];
+  const {
+    search,
+    category,
+    brand,
+    model,
+    minPrice,
+    maxPrice,
+    minYear,
+    maxYear,
+    maxMileage,
+    fuel,
+    transmission,
+    condition,
+    sellerType,
+    city,
+    isPremiumOnly,
+    isVerifiedOnly,
+    sortBy,
+  } = query;
+
+  const rawSearch = search || query.q;
+  if (rawSearch) {
+    const q = String(rawSearch).toLowerCase();
+    result = result.filter(
+      (v) =>
+        v.title.toLowerCase().includes(q) ||
+        v.specs.brand.toLowerCase().includes(q) ||
+        v.specs.model.toLowerCase().includes(q) ||
+        v.description.toLowerCase().includes(q) ||
+        v.location.city.toLowerCase().includes(q)
+    );
+  }
+
+  if (category && category !== 'All') {
+    const cats = String(category)
+      .split(',')
+      .map((c) => c.trim().toLowerCase())
+      .filter(Boolean);
+    if (cats.length > 0) {
+      result = result.filter((v) => cats.includes(v.category.toLowerCase()));
+    }
+  }
+
+  if (brand && brand !== 'All') {
+    result = result.filter((v) => v.specs.brand.toLowerCase() === String(brand).toLowerCase());
+  }
+  if (model && model !== 'All') {
+    result = result.filter((v) => v.specs.model.toLowerCase().includes(String(model).toLowerCase()));
+  }
+  if (minPrice) result = result.filter((v) => v.price >= Number(minPrice));
+  if (maxPrice) result = result.filter((v) => v.price <= Number(maxPrice));
+  if (minYear) result = result.filter((v) => v.specs.year >= Number(minYear));
+  if (maxYear) result = result.filter((v) => v.specs.year <= Number(maxYear));
+  if (maxMileage) result = result.filter((v) => v.specs.mileage <= Number(maxMileage));
+  if (fuel && fuel !== 'All') {
+    result = result.filter((v) => v.specs.fuel.toLowerCase() === String(fuel).toLowerCase());
+  }
+  if (transmission && transmission !== 'All') {
+    result = result.filter((v) => v.specs.transmission.toLowerCase() === String(transmission).toLowerCase());
+  }
+  if (condition && condition !== 'All') {
+    result = result.filter((v) => v.condition.toLowerCase() === String(condition).toLowerCase());
+  }
+  if (sellerType && sellerType !== 'all') {
+    result = result.filter((v) => v.seller.type === sellerType);
+  }
+  if (city && city !== 'All') {
+    result = result.filter((v) => v.location.city.toLowerCase() === String(city).toLowerCase());
+  }
+  if (isPremiumOnly === 'true') result = result.filter((v) => v.isPremium);
+  if (isVerifiedOnly === 'true') result = result.filter((v) => v.isVerified);
+
+  if (sortBy === 'price_asc') {
+    result.sort((a, b) => a.price - b.price);
+  } else if (sortBy === 'price_desc') {
+    result.sort((a, b) => b.price - a.price);
+  } else if (sortBy === 'views') {
+    result.sort((a, b) => b.viewsCount - a.viewsCount);
+  } else if (sortBy === 'mileage_asc') {
+    result.sort((a, b) => a.specs.mileage - b.specs.mileage);
+  } else {
+    result.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  }
+
+  return result;
+}
+
+async function readVehicles(db: D1Database): Promise<any[]> {
+  const { results } = await db.prepare('SELECT data FROM app_vehicles ORDER BY position').all<{ data: string }>();
+  return results.map((row) => JSON.parse(row.data));
+}
+
+async function handleApi(request: Request, env: Env, url: URL): Promise<Response> {
+  const path = url.pathname.replace(/\/+$/, '') || '/';
+
+  if (request.method === 'GET' && path === '/api/health') {
+    let database: 'ok' | 'error' = 'ok';
+    try {
+      await env.DB.prepare('SELECT 1 AS ok').first();
+    } catch {
+      database = 'error';
+    }
+    return json(
+      {
+        status: database === 'ok' ? 'ok' : 'degraded',
+        timestamp: new Date().toISOString(),
+        database,
+      },
+      database === 'ok' ? 200 : 503
+    );
+  }
+
+  if (request.method === 'GET' && path === '/api/vehicles') {
+    const vehicles = await readVehicles(env.DB);
+    const query: VehicleFilter = {};
+    for (const [key, value] of url.searchParams.entries()) query[key] = value;
+    return json(filterVehicles(vehicles, query));
+  }
+
+  const vehicleMatch = path.match(/^\/api\/vehicles\/([^/]+)$/);
+  if (request.method === 'GET' && vehicleMatch) {
+    const id = decodeURIComponent(vehicleMatch[1]);
+    const vehicles = await readVehicles(env.DB);
+    const vehicle = vehicles.find((v) => v.id === id || v.slug === id);
+    if (!vehicle) return json({ error: 'Véhicule non trouvé' }, 404);
+    return json(vehicle);
+  }
+
+  if (request.method === 'GET' && path === '/api/faqs') {
+    const category = url.searchParams.get('category');
+    const { results } = await env.DB.prepare('SELECT data FROM app_faqs ORDER BY position').all<{ data: string }>();
+    let faqs = results
+      .map((row) => JSON.parse(row.data))
+      .filter((f: any) => f.status === 'published');
+    if (category && category !== 'all') {
+      faqs = faqs.filter((f: any) => f.category === category);
+    }
+    faqs.sort((a: any, b: any) => a.order - b.order);
+    return json({ count: faqs.length, faqs });
+  }
+
+  const mediaMatch = path.match(/^\/api\/media\/([^/]+)$/);
+  if (request.method === 'GET' && mediaMatch) {
+    const id = decodeURIComponent(mediaMatch[1]);
+    const meta = await env.DB.prepare('SELECT mime, byte_size FROM app_media WHERE id = ?')
+      .bind(id)
+      .first<{ mime: string; byte_size: number }>();
+    if (!meta) return json({ error: 'Image introuvable.' }, 404);
+
+    const { results } = await env.DB.prepare(
+      'SELECT data FROM app_media_chunks WHERE id = ? ORDER BY chunk_index'
+    )
+      .bind(id)
+      .all<{ data: ArrayBuffer | number[] }>();
+
+    const total = results.reduce((sum, row) => sum + toBytes(row.data).byteLength, 0);
+    const bytes = new Uint8Array(total);
+    let offset = 0;
+    for (const row of results) {
+      const chunk = toBytes(row.data);
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    if (total === 0) return json({ error: 'Image illisible.' }, 500);
+
+    return new Response(bytes, {
+      headers: {
+        'Content-Type': meta.mime,
+        'Cache-Control': 'public, max-age=31536000, immutable',
+      },
+    });
+  }
+
+  return json({ error: 'Route inconnue.' }, 404);
+}
+
+async function serveStatic(request: Request, env: Env, url: URL): Promise<Response> {
+  const asset = await env.ASSETS.fetch(request);
+  if (asset.status !== 404 && asset.status < 300) return asset;
+  if (request.method !== 'GET' && request.method !== 'HEAD') return asset;
+  // Repli SPA : une page du site (sans extension) renvoie index.html.
+  const lastSegment = url.pathname.split('/').pop() || '';
+  if (lastSegment.includes('.')) return asset;
+  const index = await env.ASSETS.fetch(new Request(new URL('/index.html', url.origin).toString(), { method: 'GET' }));
+  return new Response(index.body, { status: 200, headers: index.headers });
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const url = new URL(request.url);
+    if (url.pathname === '/api' || url.pathname.startsWith('/api/')) {
+      try {
+        return await handleApi(request, env, url);
+      } catch (err) {
+        console.error('[worker] Erreur API :', err);
+        return json({ error: 'Erreur interne.' }, 500);
+      }
+    }
+    return serveStatic(request, env, url);
+  },
+};
