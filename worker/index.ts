@@ -1,28 +1,34 @@
 /**
- * Socle du Worker Cloudflare GRAUTOMOBILE.
+ * Worker Cloudflare GRAUTOMOBILE.
  *
- * Routes en lecture seule pour l'instant :
+ * Routes :
  *   GET /api/health
  *   GET /api/vehicles            (filtres et tri, mêmes paramètres que le serveur Express)
  *   GET /api/vehicles/:id        (identifiant ou slug)
  *   GET /api/faqs                (FAQ publiées)
  *   GET /api/media/:id           (photo reconstituée depuis les blocs D1)
+ *   /api/auth/*                  (Better Auth sur D1, voir worker/auth.ts)
+ *   GET, PUT /api/account/favorites  (favoris du compte connecté)
  *
  * Toute autre route /api répond 404. Les fichiers statiques et le repli SPA
  * viennent du binding ASSETS (dossier dist/).
  *
- * Aucune écriture en base n'est faite ici : pas de compteur de vues, pas
- * d'authentification, pas de messagerie. Le reste du portage viendra après.
+ * Le reste du serveur Express (messagerie, administration, alertes) n'est pas
+ * encore porté.
  */
+import { handleAuth, handleAccountFavorites } from './auth';
 
 interface D1PreparedStatement {
   bind(...values: unknown[]): D1PreparedStatement;
   all<T = Record<string, unknown>>(): Promise<{ results: T[] }>;
   first<T = Record<string, unknown>>(): Promise<T | null>;
+  run(): Promise<unknown>;
 }
 
 interface D1Database {
   prepare(query: string): D1PreparedStatement;
+  batch<T = unknown>(statements: D1PreparedStatement[]): Promise<Array<{ results: T[] }>>;
+  exec(query: string): Promise<unknown>;
 }
 
 interface AssetsBinding {
@@ -32,6 +38,12 @@ interface AssetsBinding {
 export interface Env {
   DB: D1Database;
   ASSETS: AssetsBinding;
+  // Secrets et variables du Worker (voir worker/auth.ts).
+  BETTER_AUTH_SECRET?: string;
+  BETTER_AUTH_URL?: string;
+  RESEND_API_KEY?: string;
+  MAIL_FROM?: string;
+  REQUIRE_EMAIL_VERIFICATION?: string;
 }
 
 const JSON_HEADERS = { 'content-type': 'application/json; charset=utf-8' };
@@ -50,12 +62,32 @@ function toBytes(value: unknown): Uint8Array {
   return new Uint8Array(0);
 }
 
-interface VehicleFilter {
-  [key: string]: unknown;
+interface Vehicle {
+  id: string;
+  slug: string;
+  title: string;
+  description: string;
+  category: string;
+  condition: string;
+  price: number;
+  isPremium: boolean;
+  isVerified: boolean;
+  viewsCount: number;
+  createdAt: string;
+  specs: {
+    brand: string;
+    model: string;
+    year: number;
+    mileage: number;
+    fuel: string;
+    transmission: string;
+  };
+  seller: { type: string };
+  location: { city: string };
 }
 
 /** Même filtrage et même tri que GET /api/vehicles du serveur Express. */
-function filterVehicles(list: any[], query: VehicleFilter): any[] {
+function filterVehicles(list: Vehicle[], query: Record<string, string>): Vehicle[] {
   let result = [...list];
   const {
     search,
@@ -144,13 +176,21 @@ function filterVehicles(list: any[], query: VehicleFilter): any[] {
   return result;
 }
 
-async function readVehicles(db: D1Database): Promise<any[]> {
+async function readVehicles(db: D1Database): Promise<Vehicle[]> {
   const { results } = await db.prepare('SELECT data FROM app_vehicles ORDER BY position').all<{ data: string }>();
-  return results.map((row) => JSON.parse(row.data));
+  return results.map((row) => JSON.parse(row.data) as Vehicle);
 }
 
 async function handleApi(request: Request, env: Env, url: URL): Promise<Response> {
   const path = url.pathname.replace(/\/+$/, '') || '/';
+
+  // Authentification Better Auth (toutes méthodes) et favoris du compte.
+  if (path === '/api/auth' || path.startsWith('/api/auth/')) {
+    return handleAuth(request, env, url);
+  }
+  if (path === '/api/account/favorites') {
+    return handleAccountFavorites(request, env);
+  }
 
   if (request.method === 'GET' && path === '/api/health') {
     let database: 'ok' | 'error' = 'ok';
@@ -171,7 +211,7 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
 
   if (request.method === 'GET' && path === '/api/vehicles') {
     const vehicles = await readVehicles(env.DB);
-    const query: VehicleFilter = {};
+    const query: Record<string, string> = {};
     for (const [key, value] of url.searchParams.entries()) query[key] = value;
     return json(filterVehicles(vehicles, query));
   }
@@ -235,7 +275,7 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
 
 async function serveStatic(request: Request, env: Env, url: URL): Promise<Response> {
   const asset = await env.ASSETS.fetch(request);
-  if (asset.status !== 404 && asset.status < 300) return asset;
+  if (asset.status !== 404) return asset;
   if (request.method !== 'GET' && request.method !== 'HEAD') return asset;
   // Repli SPA : une page du site (sans extension) renvoie index.html.
   const lastSegment = url.pathname.split('/').pop() || '';

@@ -3,8 +3,8 @@ main = "worker/index.ts"
 compatibility_date = "2026-12-01"
 compatibility_flags = ["nodejs_compat"]
 
-# Base D1 (SQLite) qui remplace Neon. Remplacer database_id apres
-# `npx wrangler d1 create grauto-db` (ou utiliser --local pour le developpement).
+# Base D1 (SQLite) qui remplace Neon. La base grauto-db existe deja et contient
+# les donnees. En local, wrangler cree une base vide et applique migrations/.
 d1_databases = [
   { binding = "DB", database_name = "grauto-db", database_id = "83456768-42d1-4ca5-9bf4-96c0d6e10ec8", migrations_dir = "migrations" }
 ]

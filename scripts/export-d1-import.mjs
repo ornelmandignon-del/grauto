@@ -47,9 +47,13 @@ const TABLES = [
   'app_rate_limits',
 ];
 
+// D1 limite chaque requete SQL a 100 Ko : une ligne par INSERT, et les photos
+// (jusqu'a 245 Ko) sont decoupees en blocs de 24 Ko.
+const MEDIA_CHUNK = 24 * 1024;
+
 const sqlText = (v) => (v === null || v === undefined ? 'NULL' : `'${String(v).replace(/'/g, "''")}'`);
 
-function sqlValue(value, udtName, sqlType, columnName) {
+function sqlValue(value, udtName, sqlType) {
   if (value === null || value === undefined) return 'NULL';
   if (udtName === 'bytea') {
     // Le dump stocke deja les photos en base64.
@@ -64,6 +68,39 @@ function sqlValue(value, udtName, sqlType, columnName) {
   return sqlText(value);
 }
 
+function writeSql(name, lines) {
+  const file = path.join(outDir, name);
+  fs.writeFileSync(file, lines.join('\n') + '\n', 'utf8');
+  return fs.statSync(file).size;
+}
+
+/** Photos : metadonnees dans app_media (data vide), contenu dans app_media_chunks. */
+function writeMedia(rows) {
+  const metaLines = [];
+  const chunkLines = [];
+  for (const row of rows) {
+    const bin = Buffer.from(String(row.data || ''), 'base64');
+    const createdAt = row.created_at ? sqlText(row.created_at) : 'CURRENT_TIMESTAMP';
+    metaLines.push(
+      `INSERT INTO app_media (id, mime, byte_size, data, created_at) VALUES (${sqlText(row.id)}, ${sqlText(row.mime)}, ${Number(row.byte_size)}, X'', ${createdAt});`
+    );
+    for (let i = 0, index = 0; i < bin.length; i += MEDIA_CHUNK, index++) {
+      const hex = bin.subarray(i, i + MEDIA_CHUNK).toString('hex');
+      chunkLines.push(
+        `INSERT INTO app_media_chunks (id, chunk_index, data) VALUES (${sqlText(row.id)}, ${index}, X'${hex}');`
+      );
+    }
+  }
+  const metaBytes = writeSql('app_media.sql', metaLines);
+  const chunkBytes = writeSql('app_media_chunks.sql', chunkLines);
+  console.log(`- app_media: ${rows.length} ligne(s), ${(metaBytes / 1024).toFixed(0)} Ko`);
+  console.log(`- app_media_chunks: ${chunkLines.length} bloc(s), ${(chunkBytes / 1024).toFixed(0)} Ko`);
+  return [
+    { table: 'app_media', rows: rows.length, bytes: metaBytes },
+    { table: 'app_media_chunks', rows: chunkLines.length, bytes: chunkBytes },
+  ];
+}
+
 fs.mkdirSync(outDir, { recursive: true });
 const manifest = [];
 
@@ -73,53 +110,19 @@ for (const table of TABLES) {
     console.log(`- ${table}: absent de la sauvegarde, ignore`);
     continue;
   }
-  const columns = data.columns;
-  const colSql = columns.map((c) => `"${c.name}"`).join(', ');
-  const lines = [];
-  let batch = [];
-  const flush = () => {
-    if (batch.length) {
-      lines.push(`INSERT INTO "${table}" (${colSql}) VALUES\n${batch.join(',\n')};`);
-      batch = [];
-    }
-  };
-  for (const row of data.rows) {
-    const values = columns.map((c) => sqlValue(row[c.name], c.udt_name, c.sql_type, c.name));
-    batch.push(`(${values.join(', ')})`);
-    // Une ligne par INSERT : D1 limite chaque requete SQL a 100 Ko.
-    if (batch.length >= 1) flush();
-  }
-  flush();
-  const file = path.join(outDir, `${table}.sql`);
-  fs.writeFileSync(file, lines.join('\n') + '\n', 'utf8');
-  manifest.push({ table, rows: data.rows.length, bytes: fs.statSync(file).size });
-  console.log(`- ${table}: ${data.rows.length} ligne(s), ${(fs.statSync(file).size / 1024).toFixed(0)} Ko`);
-
-  // Photos : la colonne data reste vide, le contenu binaire part dans
-  // app_media_chunks par blocs de 24 Ko (limite de 100 Ko par requete D1).
   if (table === 'app_media') {
-    const CHUNK = 24 * 1024;
-    const metaLines = [];
-    const chunkLines = [];
-    let chunkCount = 0;
-    for (const row of data.rows) {
-      const bin = Buffer.from(String(row.data || ''), 'base64');
-      const createdAt = row.created_at ? sqlText(row.created_at) : 'CURRENT_TIMESTAMP';
-      metaLines.push(
-        `INSERT INTO app_media (id, mime, byte_size, data, created_at) VALUES (${sqlText(row.id)}, ${sqlText(row.mime)}, ${Number(row.byte_size)}, X'', ${createdAt});`
-      );
-      for (let i = 0, index = 0; i < bin.length; i += CHUNK, index++) {
-        const hex = bin.subarray(i, i + CHUNK).toString('hex');
-        chunkLines.push(
-          `INSERT INTO app_media_chunks (id, chunk_index, data) VALUES (${sqlText(row.id)}, ${index}, X'${hex}');`
-        );
-        chunkCount++;
-      }
-    }
-    fs.writeFileSync(path.join(outDir, 'app_media.sql'), metaLines.join('\n') + '\n', 'utf8');
-    fs.writeFileSync(path.join(outDir, 'app_media_chunks.sql'), chunkLines.join('\n') + '\n', 'utf8');
-    console.log(`- app_media_chunks: ${chunkCount} bloc(s), ${(fs.statSync(path.join(outDir, 'app_media_chunks.sql')).size / 1024).toFixed(0)} Ko`);
+    manifest.push(...writeMedia(data.rows));
+    continue;
   }
+
+  const colSql = data.columns.map((c) => `"${c.name}"`).join(', ');
+  const lines = data.rows.map((row) => {
+    const values = data.columns.map((c) => sqlValue(row[c.name], c.udt_name, c.sql_type));
+    return `INSERT INTO "${table}" (${colSql}) VALUES (${values.join(', ')});`;
+  });
+  const bytes = writeSql(`${table}.sql`, lines);
+  manifest.push({ table, rows: data.rows.length, bytes });
+  console.log(`- ${table}: ${data.rows.length} ligne(s), ${(bytes / 1024).toFixed(0)} Ko`);
 }
 
 fs.writeFileSync(

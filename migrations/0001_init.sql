@@ -99,7 +99,8 @@ CREATE TABLE IF NOT EXISTS app_records (
   PRIMARY KEY (collection, id)
 );
 
--- Photos : contenu binaire (BLOB). Attention : D1 limite une ligne a 2 Mo.
+-- Photos : metadonnees seulement. La colonne data reste vide (X'') ; le
+-- contenu est stocke par blocs dans app_media_chunks (voir 0002_media_chunks.sql).
 CREATE TABLE IF NOT EXISTS app_media (
   id         TEXT PRIMARY KEY,
   mime       TEXT NOT NULL,
@@ -107,7 +108,6 @@ CREATE TABLE IF NOT EXISTS app_media (
   data       BLOB NOT NULL,
   created_at TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS app_media_created_at_idx ON app_media (created_at);
 
 -- Compteurs de limites de debit (connexion, messagerie).
 CREATE TABLE IF NOT EXISTS app_rate_limits (
