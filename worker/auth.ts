@@ -18,54 +18,48 @@
  */
 import { betterAuth } from 'better-auth';
 import { renderPasswordResetEmail, renderVerifyEmail } from '../mailer';
+import { json, jsonBodyError, readJsonBody } from './http';
 import type { Env } from './index';
-
-interface RateLimitRule {
-  windowMs: number;
-  max: number;
-}
-
-interface RateLimitDecision {
-  allowed: boolean;
-  retryAfterSeconds: number;
-}
-
-interface RateLimitStore {
-  consume(key: string, rule: RateLimitRule): Promise<RateLimitDecision>;
-}
-
-const jsonHeaders = { 'content-type': 'application/json; charset=utf-8' };
-
-function json(data: unknown, status = 200, extraHeaders: Record<string, string> = {}): Response {
-  return new Response(JSON.stringify(data), { status, headers: { ...jsonHeaders, ...extraHeaders } });
-}
 
 // ==================== E-MAILS (RESEND) ====================
 
-interface WorkerMail {
+interface MailConfig {
+  apiKey: string;
+  mailFrom: string;
+}
+
+interface MailStatus {
   configured: boolean;
   issue: string | null;
 }
 
-function mailStatus(env: Env): WorkerMail {
-  const apiKey = (env.RESEND_API_KEY || '').trim();
-  const mailFrom = (env.MAIL_FROM || '').trim();
-  if (!apiKey) return { configured: false, issue: "RESEND_API_KEY n'est pas configuré : aucun e-mail ne peut partir." };
-  if (!mailFrom) return { configured: false, issue: "MAIL_FROM n'est pas configuré : l'adresse d'expédition est inconnue." };
+function mailConfigFrom(env: Env): MailConfig {
+  return {
+    apiKey: (env.RESEND_API_KEY || '').trim(),
+    mailFrom: (env.MAIL_FROM || '').trim(),
+  };
+}
+
+/** État de l'envoi d'e-mails pour la route /api/account/mail-status. */
+export function getMailStatus(env: Env): MailStatus {
+  return mailStatus(mailConfigFrom(env));
+}
+
+function mailStatus(mail: MailConfig): MailStatus {
+  if (!mail.apiKey) return { configured: false, issue: "RESEND_API_KEY n'est pas configuré : aucun e-mail ne peut partir." };
+  if (!mail.mailFrom) return { configured: false, issue: "MAIL_FROM n'est pas configuré : l'adresse d'expédition est inconnue." };
   return { configured: true, issue: null };
 }
 
 async function sendMail(
-  env: Env,
+  mail: MailConfig,
   message: { to: string; subject: string; html: string; text: string }
 ): Promise<void> {
-  const apiKey = (env.RESEND_API_KEY || '').trim();
-  const mailFrom = (env.MAIL_FROM || '').trim();
   const response = await fetch('https://api.resend.com/emails', {
     method: 'POST',
-    headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' },
+    headers: { authorization: `Bearer ${mail.apiKey}`, 'content-type': 'application/json' },
     body: JSON.stringify({
-      from: mailFrom,
+      from: mail.mailFrom,
       to: [message.to],
       subject: message.subject,
       html: message.html,
@@ -82,6 +76,20 @@ async function sendMail(
 
 // ==================== LIMITE DE DÉBIT (D1) ====================
 
+interface RateLimitRule {
+  window: number; // secondes
+  max: number;
+}
+
+interface RateLimitDecision {
+  allowed: boolean;
+  retryAfter: number | null; // secondes
+}
+
+interface RateLimitStore {
+  consume(key: string, rule: RateLimitRule): Promise<RateLimitDecision>;
+}
+
 /** Repli en mémoire si D1 ne répond pas : un comptage impossible ne bloque pas la connexion. */
 function createMemoryRateLimitStore(): RateLimitStore {
   const buckets = new Map<string, { count: number; resetAt: number }>();
@@ -90,17 +98,17 @@ function createMemoryRateLimitStore(): RateLimitStore {
       const current = Date.now();
       const bucket = buckets.get(key);
       if (!bucket || current >= bucket.resetAt) {
-        buckets.set(key, { count: 1, resetAt: current + rule.windowMs });
-        return { allowed: true, retryAfterSeconds: 0 };
+        buckets.set(key, { count: 1, resetAt: current + rule.window * 1000 });
+        return { allowed: true, retryAfter: null };
       }
       if (bucket.count >= rule.max) {
         return {
           allowed: false,
-          retryAfterSeconds: Math.max(1, Math.ceil((bucket.resetAt - current) / 1000)),
+          retryAfter: Math.max(1, Math.ceil((bucket.resetAt - current) / 1000)),
         };
       }
       bucket.count += 1;
-      return { allowed: true, retryAfterSeconds: 0 };
+      return { allowed: true, retryAfter: null };
     },
   };
 }
@@ -115,20 +123,21 @@ const CONSUME_SQL = `
   RETURNING count, reset_at
 `;
 
-function createD1RateLimitStore(env: Env): RateLimitStore {
+function createD1RateLimitStore(db: Env['DB']): RateLimitStore {
   const fallback = createMemoryRateLimitStore();
   return {
     async consume(key, rule) {
       try {
         const now = Date.now();
-        const { results } = await env.DB.prepare(CONSUME_SQL)
-          .bind(key, new Date(now + rule.windowMs).toISOString(), new Date(now).toISOString())
+        const { results } = await db
+          .prepare(CONSUME_SQL)
+          .bind(key, new Date(now + rule.window * 1000).toISOString(), new Date(now).toISOString())
           .all<{ count: number; reset_at: string }>();
         const row = results[0];
         if (!row) throw new Error('Compteur vide');
         const allowed = Number(row.count) <= rule.max;
         const secondsLeft = Math.ceil((Date.parse(row.reset_at) - now) / 1000);
-        return { allowed, retryAfterSeconds: allowed ? 0 : Math.max(1, secondsLeft) };
+        return { allowed, retryAfter: allowed ? null : Math.max(1, secondsLeft) };
       } catch (error) {
         console.error(
           '[RateLimit] Comptage D1 impossible, repli en mémoire :',
@@ -140,21 +149,9 @@ function createD1RateLimitStore(env: Env): RateLimitStore {
   };
 }
 
-function toAuthRateLimitStorage(target: RateLimitStore) {
-  return {
-    consume: async (key: string, rule: { window: number; max: number }) => {
-      const decision = await target.consume(key, { windowMs: rule.window * 1000, max: rule.max });
-      return {
-        allowed: decision.allowed,
-        retryAfter: decision.allowed ? null : decision.retryAfterSeconds,
-      };
-    },
-  };
-}
-
 // ==================== INSTANCE BETTER AUTH ====================
 
-interface SessionUser {
+export interface SessionUser {
   id: string;
   email: string;
   name: string;
@@ -170,13 +167,38 @@ interface WorkerAuth {
   handler(request: Request): Promise<Response>;
 }
 
-interface CachedAuth {
-  key: string;
-  auth: WorkerAuth;
+interface AuthConfig {
+  secret: string;
+  baseURL: string;
+  apiKey: string;
+  mailFrom: string;
+  requireVerification: string;
 }
 
-// Un seul binding D1 par isolate : on garde l'instance tant que la config ne change pas.
-const authCache = new WeakMap<object, CachedAuth>();
+function authConfigFrom(env: Env): AuthConfig {
+  return {
+    secret: (env.BETTER_AUTH_SECRET || '').trim(),
+    baseURL: (env.BETTER_AUTH_URL || '').trim(),
+    apiKey: (env.RESEND_API_KEY || '').trim(),
+    mailFrom: (env.MAIL_FROM || '').trim(),
+    requireVerification: (env.REQUIRE_EMAIL_VERIFICATION || '').trim(),
+  };
+}
+
+function sameAuthConfig(a: AuthConfig, b: AuthConfig): boolean {
+  return (
+    a.secret === b.secret &&
+    a.baseURL === b.baseURL &&
+    a.apiKey === b.apiKey &&
+    a.mailFrom === b.mailFrom &&
+    a.requireVerification === b.requireVerification
+  );
+}
+
+// Une instance par isolate : on la garde tant que la configuration ne change pas.
+// Les fermetures (e-mails, limite de débit) utilisent la configuration capturée,
+// pas l'objet `env` de la requête.
+let cachedAuth: { config: AuthConfig; auth: WorkerAuth } | null = null;
 
 function authIssue(env: Env): string | null {
   if (!env.DB) return 'Base D1 non configurée : comptes et synchronisation indisponibles.';
@@ -188,21 +210,16 @@ function authIssue(env: Env): string | null {
 function getWorkerAuth(env: Env): WorkerAuth | null {
   if (authIssue(env)) return null;
 
-  const secret = (env.BETTER_AUTH_SECRET || '').trim();
-  const configuredBaseUrl = (env.BETTER_AUTH_URL || '').trim();
-  const apiKey = (env.RESEND_API_KEY || '').trim();
-  const mailFrom = (env.MAIL_FROM || '').trim();
-  const requireVerification = (env.REQUIRE_EMAIL_VERIFICATION || '').trim();
-  const cacheKey = [secret, configuredBaseUrl, apiKey, mailFrom, requireVerification].join('|');
+  const config = authConfigFrom(env);
+  if (cachedAuth && sameAuthConfig(cachedAuth.config, config)) return cachedAuth.auth;
 
-  const cached = authCache.get(env.DB);
-  if (cached && cached.key === cacheKey) return cached.auth;
-
-  const baseURL = configuredBaseUrl || 'http://localhost:8787';
+  const db = env.DB;
+  const mail: MailConfig = { apiKey: config.apiKey, mailFrom: config.mailFrom };
+  const baseURL = config.baseURL || 'http://localhost:8787';
   const trustedOrigins = Array.from(
     new Set(
       [
-        configuredBaseUrl,
+        config.baseURL,
         'http://localhost:8787',
         'http://127.0.0.1:8787',
         'http://localhost:3000',
@@ -210,15 +227,15 @@ function getWorkerAuth(env: Env): WorkerAuth | null {
       ].filter(Boolean)
     )
   );
-  const requireEmailVerification = /^(1|true|yes)$/i.test(requireVerification);
+  const requireEmailVerification = /^(1|true|yes)$/i.test(config.requireVerification);
   const isProduction = baseURL.startsWith('https://');
 
   const auth = betterAuth({
     appName: 'GRAUTOMOBILE',
-    secret,
+    secret: config.secret,
     baseURL,
     basePath: '/api/auth',
-    database: env.DB as never,
+    database: db as never,
     trustedOrigins,
     emailAndPassword: {
       enabled: true,
@@ -227,7 +244,7 @@ function getWorkerAuth(env: Env): WorkerAuth | null {
       resetPasswordTokenExpiresIn: 60 * 60,
       revokeSessionsOnPasswordReset: true,
       sendResetPassword: async ({ user, url }) => {
-        const status = mailStatus(env);
+        const status = mailStatus(mail);
         if (!status.configured) {
           console.error(
             `[Auth] Réinitialisation demandée pour ${user.email}, mais l'envoi d'e-mails n'est pas configuré : ${status.issue}`
@@ -236,7 +253,7 @@ function getWorkerAuth(env: Env): WorkerAuth | null {
         }
         const email = renderPasswordResetEmail({ name: user.name, url, expiresInMinutes: 60 });
         try {
-          await sendMail(env, { to: user.email, subject: email.subject, html: email.html, text: email.text });
+          await sendMail(mail, { to: user.email, subject: email.subject, html: email.html, text: email.text });
         } catch (error) {
           console.error(`[Auth] E-mail de réinitialisation non envoyé à ${user.email} :`, error);
         }
@@ -250,7 +267,7 @@ function getWorkerAuth(env: Env): WorkerAuth | null {
       autoSignInAfterVerification: true,
       expiresIn: 60 * 60,
       sendVerificationEmail: async ({ user, url }) => {
-        const status = mailStatus(env);
+        const status = mailStatus(mail);
         if (!status.configured) {
           console.error(
             `[Auth] Vérification demandée pour ${user.email}, mais l'envoi d'e-mails n'est pas configuré : ${status.issue}`
@@ -259,7 +276,7 @@ function getWorkerAuth(env: Env): WorkerAuth | null {
         }
         const email = renderVerifyEmail({ name: user.name, url, expiresInMinutes: 60 });
         try {
-          await sendMail(env, { to: user.email, subject: email.subject, html: email.html, text: email.text });
+          await sendMail(mail, { to: user.email, subject: email.subject, html: email.html, text: email.text });
           console.log(`[Auth] E-mail de confirmation envoyé à ${user.email}.`);
         } catch (error) {
           console.error(`[Auth] E-mail de confirmation non envoyé à ${user.email} :`, error);
@@ -284,11 +301,11 @@ function getWorkerAuth(env: Env): WorkerAuth | null {
       customRules: {
         '/sign-in/*': { window: 900, max: 10 },
       },
-      customStorage: toAuthRateLimitStorage(createD1RateLimitStore(env)),
+      customStorage: createD1RateLimitStore(db),
     },
   }) as unknown as WorkerAuth;
 
-  authCache.set(env.DB, { key: cacheKey, auth });
+  cachedAuth = { config, auth };
   return auth;
 }
 
@@ -299,9 +316,52 @@ async function getSessionUser(auth: WorkerAuth, request: Request): Promise<Sessi
   try {
     const session = await auth.api.getSession({ headers: request.headers });
     return session?.user ?? null;
-  } catch {
+  } catch (error) {
+    console.error('[Auth] Lecture de la session impossible :', error instanceof Error ? error.message : error);
     return null;
   }
+}
+
+/** Utilisateur de la session courante, ou null si non connecté. */
+export async function getAccountUser(request: Request, env: Env): Promise<SessionUser | null> {
+  const auth = getWorkerAuth(env);
+  return auth ? getSessionUser(auth, request) : null;
+}
+
+function safeCompare(a: string, b: string): boolean {
+  if (!a || !b || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+/** Vrai si la session porte l'e-mail d'un administrateur. */
+export async function isAdminSession(request: Request, env: Env): Promise<boolean> {
+  const emails = adminEmails(env);
+  if (emails.size === 0) return false;
+  const user = await getAccountUser(request, env);
+  return Boolean(user && emails.has(user.email.toLowerCase()));
+}
+
+/**
+ * Accès administrateur : jeton ADMIN_TOKEN (en-tête x-admin-token ou Bearer)
+ * ou session dont l'e-mail figure dans ADMIN_EMAILS. Renvoie null si autorisé.
+ * Sans ADMIN_TOKEN et sans session admin, répond 503 comme le serveur Express.
+ */
+export async function requireAdmin(request: Request, env: Env): Promise<Response | null> {
+  const adminToken = (env.ADMIN_TOKEN || '').trim();
+  const headerToken = request.headers.get('x-admin-token') || '';
+  const bearerToken = (request.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
+  if (adminToken && (safeCompare(headerToken, adminToken) || safeCompare(bearerToken, adminToken))) {
+    return null;
+  }
+  if (await isAdminSession(request, env)) return null;
+  if (!adminToken) {
+    return json({ error: "Administration désactivée : la variable ADMIN_TOKEN n'est pas configurée." }, 503);
+  }
+  return json({ error: 'Accès administrateur requis.' }, 401);
 }
 
 /**
@@ -314,7 +374,7 @@ export async function handleAuth(request: Request, env: Env, url: URL): Promise<
   const path = url.pathname.replace(/\/+$/, '');
 
   if (request.method === 'POST' && path === '/api/auth/request-password-reset') {
-    const status = mailStatus(env);
+    const status = mailStatus(mailConfigFrom(env));
     if (!status.configured) {
       return json(
         {
@@ -375,16 +435,9 @@ export async function handleAccountFavorites(request: Request, env: Env): Promis
   }
 
   // PUT
-  const contentType = request.headers.get('content-type') || '';
-  let body: { favoriteIds?: unknown } | undefined;
-  if (contentType.includes('application/json')) {
-    try {
-      body = (await request.json()) as { favoriteIds?: unknown };
-    } catch {
-      body = undefined;
-    }
-  }
-  const raw = body?.favoriteIds;
+  const parsed = await readJsonBody(request);
+  if (parsed.ok === false) return jsonBodyError(parsed.reason);
+  const raw = parsed.body.favoriteIds;
   if (!Array.isArray(raw)) {
     return json({ error: 'favoriteIds doit être un tableau.' }, 400);
   }
@@ -426,7 +479,7 @@ export async function handleAccountRole(request: Request, env: Env): Promise<Res
   const auth = getWorkerAuth(env);
   const user = auth ? await getSessionUser(auth, request) : null;
   const role = user && adminEmails(env).has(user.email.toLowerCase()) ? 'admin' : 'buyer';
-  return json({ role });
+  return json({ role }, 200, { 'Cache-Control': 'no-store' });
 }
 
 interface RecordRow {
@@ -543,6 +596,13 @@ export async function handleAccountExport(request: Request, env: Env): Promise<R
   }
 }
 
+/** Code HTTP porté par une erreur Better Auth, ou 0 si absent ou hors plage. */
+function errorStatus(err: unknown): number {
+  const value = err as { statusCode?: unknown; status?: unknown } | null;
+  const status = Number(value?.statusCode ?? value?.status);
+  return Number.isInteger(status) && status >= 400 && status <= 599 ? status : 0;
+}
+
 /** DELETE /api/account : supprime le compte (mot de passe requis) puis ses données. */
 export async function handleAccountDelete(request: Request, env: Env): Promise<Response> {
   const auth = getWorkerAuth(env);
@@ -550,32 +610,21 @@ export async function handleAccountDelete(request: Request, env: Env): Promise<R
   const user = await getSessionUser(auth, request);
   if (!user) return json({ error: 'Session requise.' }, 401);
 
-  let password = '';
-  const contentType = request.headers.get('content-type') || '';
-  if (contentType.includes('application/json')) {
-    try {
-      const body = (await request.json()) as { password?: unknown };
-      password = typeof body?.password === 'string' ? body.password : '';
-    } catch {
-      password = '';
-    }
-  }
+  const parsed = await readJsonBody(request);
+  if (parsed.ok === false) return jsonBodyError(parsed.reason);
+  const password = typeof parsed.body.password === 'string' ? parsed.body.password : '';
   if (!password) return json({ error: 'Mot de passe requis pour supprimer le compte.' }, 400);
 
   try {
     await auth.api.deleteUser({ headers: request.headers, body: { password } });
   } catch (err) {
-    const status = Number((err as { statusCode?: number; status?: number })?.statusCode || (err as { status?: number })?.status) || 400;
+    const status = errorStatus(err);
     console.error('[Compte] Suppression refusée :', err instanceof Error ? err.message : err);
-    return json(
-      {
-        error:
-          status === 429
-            ? 'Trop de tentatives. Réessayez plus tard.'
-            : 'Mot de passe incorrect. La suppression du compte a été refusée.',
-      },
-      status === 429 ? 429 : 400
-    );
+    if (status === 429) return json({ error: 'Trop de tentatives. Réessayez plus tard.' }, 429);
+    if (status === 400 || status === 401 || status === 403) {
+      return json({ error: 'Mot de passe incorrect. La suppression du compte a été refusée.' }, 400);
+    }
+    return json({ error: 'Suppression du compte impossible pour le moment.' }, 500);
   }
 
   try {

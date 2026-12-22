@@ -12,12 +12,16 @@
  *   GET /api/account/role        (rôle du compte connecté)
  *   GET /api/account/export      (export JSON des données du compte)
  *   DELETE /api/account          (suppression du compte, mot de passe requis)
+ *   /api/faqs (écriture), /api/categories, /api/devices, /api/client/*,
+ *   /api/4x/*, /api/reservations, /api/feedback, /api/favorites, /api/reports,
+ *   /api/newsletter/subscribe, /api/stats/*, /api/account/mail-status
+ *                                (données client et petites routes, voir worker/client.ts)
  *
  * Toute autre route /api répond 404. Les fichiers statiques et le repli SPA
  * viennent du binding ASSETS (dossier dist/).
  *
- * Le reste du serveur Express (messagerie, administration, alertes) n'est pas
- * encore porté.
+ * Le reste du serveur Express (annonces administrateur, messagerie, alertes,
+ * centres d'intérêt, IA) n'est pas encore porté.
  */
 import {
   handleAuth,
@@ -25,7 +29,10 @@ import {
   handleAccountRole,
   handleAccountExport,
   handleAccountDelete,
+  isAdminSession,
 } from './auth';
+import { handleClientRoute } from './client';
+import { json } from './http';
 
 interface D1PreparedStatement {
   bind(...values: unknown[]): D1PreparedStatement;
@@ -54,12 +61,7 @@ export interface Env {
   MAIL_FROM?: string;
   REQUIRE_EMAIL_VERIFICATION?: string;
   ADMIN_EMAILS?: string;
-}
-
-const JSON_HEADERS = { 'content-type': 'application/json; charset=utf-8' };
-
-function json(data: unknown, status = 200): Response {
-  return new Response(JSON.stringify(data), { status, headers: JSON_HEADERS });
+  ADMIN_TOKEN?: string;
 }
 
 /** Contenu d'une colonne BLOB D1, quel que soit le type reçu. */
@@ -211,6 +213,10 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
     return handleAccountDelete(request, env);
   }
 
+  // Données client, petites routes et administration légère (worker/client.ts).
+  const clientResponse = await handleClientRoute(request, env, url);
+  if (clientResponse) return clientResponse;
+
   if (request.method === 'GET' && path === '/api/health') {
     let database: 'ok' | 'error' = 'ok';
     try {
@@ -245,11 +251,12 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
   }
 
   if (request.method === 'GET' && path === '/api/faqs') {
+    const includeDrafts = url.searchParams.get('includeDrafts') === 'true' && (await isAdminSession(request, env));
     const category = url.searchParams.get('category');
     const { results } = await env.DB.prepare('SELECT data FROM app_faqs ORDER BY position').all<{ data: string }>();
     let faqs = results
       .map((row) => JSON.parse(row.data))
-      .filter((f: any) => f.status === 'published');
+      .filter((f: any) => includeDrafts || f.status === 'published');
     if (category && category !== 'all') {
       faqs = faqs.filter((f: any) => f.category === category);
     }
