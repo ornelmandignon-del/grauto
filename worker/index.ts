@@ -9,6 +9,9 @@
  *   GET /api/media/:id           (photo reconstituée depuis les blocs D1)
  *   /api/auth/*                  (Better Auth sur D1, voir worker/auth.ts)
  *   GET, PUT /api/account/favorites  (favoris du compte connecté)
+ *   GET /api/account/role        (rôle du compte connecté)
+ *   GET /api/account/export      (export JSON des données du compte)
+ *   DELETE /api/account          (suppression du compte, mot de passe requis)
  *
  * Toute autre route /api répond 404. Les fichiers statiques et le repli SPA
  * viennent du binding ASSETS (dossier dist/).
@@ -16,7 +19,13 @@
  * Le reste du serveur Express (messagerie, administration, alertes) n'est pas
  * encore porté.
  */
-import { handleAuth, handleAccountFavorites } from './auth';
+import {
+  handleAuth,
+  handleAccountFavorites,
+  handleAccountRole,
+  handleAccountExport,
+  handleAccountDelete,
+} from './auth';
 
 interface D1PreparedStatement {
   bind(...values: unknown[]): D1PreparedStatement;
@@ -44,6 +53,7 @@ export interface Env {
   RESEND_API_KEY?: string;
   MAIL_FROM?: string;
   REQUIRE_EMAIL_VERIFICATION?: string;
+  ADMIN_EMAILS?: string;
 }
 
 const JSON_HEADERS = { 'content-type': 'application/json; charset=utf-8' };
@@ -190,6 +200,15 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
   }
   if (path === '/api/account/favorites') {
     return handleAccountFavorites(request, env);
+  }
+  if (path === '/api/account/role') {
+    return handleAccountRole(request, env);
+  }
+  if (path === '/api/account/export') {
+    return handleAccountExport(request, env);
+  }
+  if (path === '/api/account' && request.method === 'DELETE') {
+    return handleAccountDelete(request, env);
   }
 
   if (request.method === 'GET' && path === '/api/health') {

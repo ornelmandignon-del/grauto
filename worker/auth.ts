@@ -12,6 +12,7 @@
  *   RESEND_API_KEY       clé Resend (e-mails de confirmation et de réinitialisation)
  *   MAIL_FROM            expéditeur des e-mails
  *   REQUIRE_EMAIL_VERIFICATION  bloque la connexion tant que l'adresse n'est pas confirmée
+ *   ADMIN_EMAILS         adresses administrateur, séparées par des virgules
  *
  * Sans BETTER_AUTH_SECRET valide, les routes de compte répondent 503.
  */
@@ -153,11 +154,18 @@ function toAuthRateLimitStorage(target: RateLimitStore) {
 
 // ==================== INSTANCE BETTER AUTH ====================
 
+interface SessionUser {
+  id: string;
+  email: string;
+  name: string;
+  emailVerified?: boolean;
+  createdAt?: string | Date;
+}
+
 interface WorkerAuth {
   api: {
-    getSession(args: {
-      headers: Headers;
-    }): Promise<{ user: { id: string; email: string; name: string } } | null>;
+    getSession(args: { headers: Headers }): Promise<{ user: SessionUser } | null>;
+    deleteUser(args: { headers: Headers; body: { password: string } }): Promise<unknown>;
   };
   handler(request: Request): Promise<Response>;
 }
@@ -287,7 +295,7 @@ function getWorkerAuth(env: Env): WorkerAuth | null {
 // ==================== REQUÊTES ====================
 
 /** Utilisateur de la session Better Auth, ou null si non connecté. */
-async function getSessionUser(auth: WorkerAuth, request: Request) {
+async function getSessionUser(auth: WorkerAuth, request: Request): Promise<SessionUser | null> {
   try {
     const session = await auth.api.getSession({ headers: request.headers });
     return session?.user ?? null;
@@ -358,15 +366,7 @@ export async function handleAccountFavorites(request: Request, env: Env): Promis
       )
         .bind(user.id)
         .first<{ favorite_ids: string | null; updated_at: string | null }>();
-      let favoriteIds: string[] = [];
-      if (row?.favorite_ids) {
-        try {
-          const parsed = JSON.parse(row.favorite_ids);
-          if (Array.isArray(parsed)) favoriteIds = parsed.filter((id): id is string => typeof id === 'string');
-        } catch {
-          /* contenu illisible : liste vide */
-        }
-      }
+      const favoriteIds = parseFavoriteIds(row?.favorite_ids);
       return json({ favoriteIds, updatedAt: row?.updated_at ?? null }, 200, { 'Cache-Control': 'no-store' });
     } catch (err) {
       console.error('Account favorites read error:', err);
@@ -406,5 +406,209 @@ export async function handleAccountFavorites(request: Request, env: Env): Promis
   } catch (err) {
     console.error('Account favorites write error:', err);
     return json({ error: 'Enregistrement des favoris impossible.' }, 500);
+  }
+}
+
+// ==================== RÔLE, EXPORT ET SUPPRESSION DU COMPTE ====================
+
+function adminEmails(env: Env): Set<string> {
+  return new Set(
+    (env.ADMIN_EMAILS || '')
+      .split(',')
+      .map((value) => value.trim().toLowerCase())
+      .filter(Boolean)
+  );
+}
+
+/** GET /api/account/role : le rôle vient de ADMIN_EMAILS, jamais du navigateur. */
+export async function handleAccountRole(request: Request, env: Env): Promise<Response> {
+  if (request.method !== 'GET') return json({ error: 'Route inconnue.' }, 404);
+  const auth = getWorkerAuth(env);
+  const user = auth ? await getSessionUser(auth, request) : null;
+  const role = user && adminEmails(env).has(user.email.toLowerCase()) ? 'admin' : 'buyer';
+  return json({ role });
+}
+
+interface RecordRow {
+  id: string;
+  data: Record<string, any>;
+}
+
+async function readRecords(db: Env['DB'], collection: string): Promise<RecordRow[]> {
+  const { results } = await db
+    .prepare('SELECT id, data FROM app_records WHERE collection = ? ORDER BY position')
+    .bind(collection)
+    .all<{ id: string; data: string }>();
+  return results.map((row) => ({ id: row.id, data: JSON.parse(row.data) as Record<string, any> }));
+}
+
+function parseFavoriteIds(value: string | null | undefined): string[] {
+  if (!value) return [];
+  try {
+    const parsed = JSON.parse(value);
+    if (Array.isArray(parsed)) return parsed.filter((id): id is string => typeof id === 'string');
+  } catch {
+    /* contenu illisible : liste vide */
+  }
+  return [];
+}
+
+/** GET /api/account/export : mêmes données et mêmes en-têtes que le serveur Express. */
+export async function handleAccountExport(request: Request, env: Env): Promise<Response> {
+  if (request.method !== 'GET') return json({ error: 'Route inconnue.' }, 404);
+  const auth = getWorkerAuth(env);
+  if (!auth) return accountUnavailable(env);
+  const user = await getSessionUser(auth, request);
+  if (!user) return json({ error: 'Session requise.' }, 401);
+
+  try {
+    const ownerId = `user:${user.id}`;
+    const email = user.email.toLowerCase();
+
+    const favoriteRow = await env.DB.prepare('SELECT favorite_ids FROM account_favorites WHERE user_id = ?')
+      .bind(user.id)
+      .first<{ favorite_ids: string | null }>();
+
+    const [alerts, alertNotifications, userInterests, clientState, conversationRows, messageRows] = await Promise.all([
+      readRecords(env.DB, 'alerts'),
+      readRecords(env.DB, 'alertNotifications'),
+      readRecords(env.DB, 'userInterests'),
+      readRecords(env.DB, 'clientState'),
+      env.DB.prepare('SELECT id, data FROM app_conversations ORDER BY position').all<{ id: string; data: string }>(),
+      env.DB.prepare('SELECT conversation_id, data FROM app_messages ORDER BY conversation_id, position').all<
+        { conversation_id: string; data: string }
+      >(),
+    ]);
+
+    const ownedRecords = clientState
+      .map((row) => ({ ...row.data, id: row.id }) as Record<string, any>)
+      .filter((record) => {
+        if (record.ownerId === ownerId) return true;
+        return typeof record.buyerEmail === 'string' && record.buyerEmail.toLowerCase() === email;
+      });
+    const byPrefix = (prefix: string) => ownedRecords.find((record) => record.id.startsWith(prefix)) || null;
+
+    const messagesByConversation = new Map<string, unknown[]>();
+    for (const row of messageRows.results) {
+      const list = messagesByConversation.get(row.conversation_id) || [];
+      list.push(JSON.parse(row.data));
+      messagesByConversation.set(row.conversation_id, list);
+    }
+    const conversations = conversationRows.results
+      .map((row) => JSON.parse(row.data) as Record<string, any>)
+      .filter(
+        (conv) =>
+          conv.buyerId === user.id ||
+          (typeof conv.buyerEmail === 'string' && conv.buyerEmail.toLowerCase() === email)
+      )
+      .map((conv) => ({ ...conv, messages: messagesByConversation.get(String(conv.id)) || [] }));
+
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      account: {
+        id: user.id,
+        name: user.name,
+        email: user.email,
+        emailVerified: Boolean(user.emailVerified),
+        createdAt: user.createdAt,
+      },
+      favorites: parseFavoriteIds(favoriteRow?.favorite_ids),
+      alerts: alerts.filter((row) => row.data.ownerId === ownerId).map((row) => row.data),
+      alertNotifications: alertNotifications
+        .filter((row) => row.data.ownerId === ownerId)
+        .map((row) => row.data),
+      userInterests: userInterests.find((row) => row.id === user.id)?.data ?? null,
+      clientData: {
+        preferences: byPrefix('pref:'),
+        behavior: byPrefix('behavior:'),
+        favoritePriceDrops: byPrefix('priceDrops:'),
+        active4x: byPrefix('active4x:'),
+        orders4x: ownedRecords.filter((record) => record.id.startsWith('order4x:')),
+        reservations: ownedRecords.filter((record) => record.id.startsWith('reservation:')),
+      },
+      conversations,
+    };
+
+    return new Response(JSON.stringify(payload, null, 2), {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Disposition': 'attachment; filename="grautomobile-donnees-compte.json"',
+        'Cache-Control': 'no-store',
+      },
+    });
+  } catch (err) {
+    console.error('Account export error:', err);
+    return json({ error: 'Export des données du compte impossible.' }, 500);
+  }
+}
+
+/** DELETE /api/account : supprime le compte (mot de passe requis) puis ses données. */
+export async function handleAccountDelete(request: Request, env: Env): Promise<Response> {
+  const auth = getWorkerAuth(env);
+  if (!auth) return accountUnavailable(env);
+  const user = await getSessionUser(auth, request);
+  if (!user) return json({ error: 'Session requise.' }, 401);
+
+  let password = '';
+  const contentType = request.headers.get('content-type') || '';
+  if (contentType.includes('application/json')) {
+    try {
+      const body = (await request.json()) as { password?: unknown };
+      password = typeof body?.password === 'string' ? body.password : '';
+    } catch {
+      password = '';
+    }
+  }
+  if (!password) return json({ error: 'Mot de passe requis pour supprimer le compte.' }, 400);
+
+  try {
+    await auth.api.deleteUser({ headers: request.headers, body: { password } });
+  } catch (err) {
+    const status = Number((err as { statusCode?: number; status?: number })?.statusCode || (err as { status?: number })?.status) || 400;
+    console.error('[Compte] Suppression refusée :', err instanceof Error ? err.message : err);
+    return json(
+      {
+        error:
+          status === 429
+            ? 'Trop de tentatives. Réessayez plus tard.'
+            : 'Mot de passe incorrect. La suppression du compte a été refusée.',
+      },
+      status === 429 ? 429 : 400
+    );
+  }
+
+  try {
+    const ownerId = `user:${user.id}`;
+    const email = user.email.toLowerCase();
+    const statements = [
+      env.DB.prepare('DELETE FROM account_favorites WHERE user_id = ?').bind(user.id),
+      env.DB.prepare(
+        "DELETE FROM app_records WHERE collection = 'alerts' AND json_extract(data, '$.ownerId') = ?"
+      ).bind(ownerId),
+      env.DB.prepare(
+        "DELETE FROM app_records WHERE collection = 'alertNotifications' AND json_extract(data, '$.ownerId') = ?"
+      ).bind(ownerId),
+      env.DB.prepare("DELETE FROM app_records WHERE collection = 'userInterests' AND id = ?").bind(user.id),
+      env.DB.prepare(
+        "DELETE FROM app_records WHERE collection = 'clientState' AND (json_extract(data, '$.ownerId') = ? OR lower(json_extract(data, '$.buyerEmail')) = ?)"
+      ).bind(ownerId, email),
+    ];
+
+    const { results: conversationRows } = await env.DB.prepare(
+      "SELECT id FROM app_conversations WHERE json_extract(data, '$.buyerId') = ? OR lower(json_extract(data, '$.buyerEmail')) = ?"
+    )
+      .bind(user.id, email)
+      .all<{ id: string }>();
+    for (const row of conversationRows) {
+      statements.push(env.DB.prepare('DELETE FROM app_messages WHERE conversation_id = ?').bind(row.id));
+      statements.push(env.DB.prepare('DELETE FROM app_conversations WHERE id = ?').bind(row.id));
+    }
+
+    await env.DB.batch(statements);
+    return json({ success: true });
+  } catch (err) {
+    console.error('[Compte] Nettoyage des données du compte impossible :', err);
+    return json({ error: "Compte supprimé, mais certaines données n'ont pas pu être effacées." }, 500);
   }
 }
