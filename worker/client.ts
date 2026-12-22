@@ -1,6 +1,6 @@
 /**
  * Routes de données client, petites routes et administration légère, portées
- * depuis le serveur Express sur D1.
+ * depuis le serveur Express sur PostgreSQL (via Hyperdrive).
  *
  * Les enregistrements vivent dans la collection `clientState` de `app_records`
  * (préférences, comportement, 4x, réservations, avis, appareils) ou dans les
@@ -258,9 +258,9 @@ function sanitizeFeedback(raw: unknown): Row | null {
   };
 }
 
-// ==================== ACCÈS D1 ====================
+// ==================== ACCÈS BASE (app_records, app_vehicles) ====================
 
-async function readRecord(db: Env['DB'], collection: string, id: string): Promise<Row | null> {
+export async function readRecord(db: Env['DB'], collection: string, id: string): Promise<Row | null> {
   const row = await db
     .prepare('SELECT data FROM app_records WHERE collection = ? AND id = ?')
     .bind(collection, id)
@@ -273,7 +273,7 @@ async function readRecord(db: Env['DB'], collection: string, id: string): Promis
   }
 }
 
-async function listRecords(db: Env['DB'], collection: string): Promise<Row[]> {
+export async function listRecords(db: Env['DB'], collection: string): Promise<Row[]> {
   const { results } = await db
     .prepare('SELECT data FROM app_records WHERE collection = ? ORDER BY position')
     .bind(collection)
@@ -289,7 +289,7 @@ async function listRecords(db: Env['DB'], collection: string): Promise<Row[]> {
     .filter((row): row is Row => row !== null);
 }
 
-async function writeRecord(db: Env['DB'], collection: string, id: string, data: Row): Promise<void> {
+export async function writeRecord(db: Env['DB'], collection: string, id: string, data: Row): Promise<void> {
   const now = new Date().toISOString();
   await db
     .prepare(
@@ -304,7 +304,7 @@ async function writeRecord(db: Env['DB'], collection: string, id: string, data: 
     .run();
 }
 
-async function deleteRecord(db: Env['DB'], collection: string, id: string): Promise<void> {
+export async function deleteRecord(db: Env['DB'], collection: string, id: string): Promise<void> {
   await db.prepare('DELETE FROM app_records WHERE collection = ? AND id = ?').bind(collection, id).run();
 }
 
@@ -331,7 +331,7 @@ interface ClientOwner {
 }
 
 /** Propriétaire : le compte connecté, sinon l'identifiant d'appareil. */
-async function resolveClientOwner(
+export async function resolveClientOwner(
   request: Request,
   env: Env,
   url: URL,

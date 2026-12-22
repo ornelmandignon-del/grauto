@@ -6,8 +6,8 @@
  *   GET /api/vehicles            (filtres et tri, mêmes paramètres que le serveur Express)
  *   GET /api/vehicles/:id        (identifiant ou slug)
  *   GET /api/faqs                (FAQ publiées)
- *   GET /api/media/:id           (photo reconstituée depuis les blocs D1)
- *   /api/auth/*                  (Better Auth sur D1, voir worker/auth.ts)
+ *   GET /api/media/:id           (photo lue dans app_media.data, blocs en repli)
+ *   /api/auth/*                  (Better Auth sur PostgreSQL, voir worker/auth.ts)
  *   GET, PUT /api/account/favorites  (favoris du compte connecté)
  *   GET /api/account/role        (rôle du compte connecté)
  *   GET /api/account/export      (export JSON des données du compte)
@@ -16,12 +16,13 @@
  *   /api/4x/*, /api/reservations, /api/feedback, /api/favorites, /api/reports,
  *   /api/newsletter/subscribe, /api/stats/*, /api/account/mail-status
  *                                (données client et petites routes, voir worker/client.ts)
+ *   /api/chat/*, /api/alerts/*, /api/user-interests/*
+ *                                (messagerie, alertes, centres d'intérêt, voir worker/social.ts)
  *
  * Toute autre route /api répond 404. Les fichiers statiques et le repli SPA
  * viennent du binding ASSETS (dossier dist/).
  *
- * Le reste du serveur Express (annonces administrateur, messagerie, alertes,
- * centres d'intérêt, IA) n'est pas encore porté.
+ * Le reste du serveur Express (IA, recommandations) n'est pas encore porté.
  */
 import {
   handleAuth,
@@ -31,28 +32,23 @@ import {
   handleAccountDelete,
   isAdminSession,
 } from './auth';
+import { handleAdminRoute } from './admin';
 import { handleClientRoute } from './client';
+import { handleSocialRoute, type WorkerContext } from './social';
+import { createPgDatabase, type PgDatabase } from './db';
 import { json } from './http';
-
-interface D1PreparedStatement {
-  bind(...values: unknown[]): D1PreparedStatement;
-  all<T = Record<string, unknown>>(): Promise<{ results: T[] }>;
-  first<T = Record<string, unknown>>(): Promise<T | null>;
-  run(): Promise<unknown>;
-}
-
-interface D1Database {
-  prepare(query: string): D1PreparedStatement;
-  batch<T = unknown>(statements: D1PreparedStatement[]): Promise<Array<{ results: T[] }>>;
-  exec(query: string): Promise<unknown>;
-}
 
 interface AssetsBinding {
   fetch(request: Request): Promise<Response>;
 }
 
+interface HyperdriveBinding {
+  connectionString: string;
+}
+
 export interface Env {
-  DB: D1Database;
+  DB: PgDatabase;
+  HYPERDRIVE?: HyperdriveBinding;
   ASSETS: AssetsBinding;
   // Secrets et variables du Worker (voir worker/auth.ts).
   BETTER_AUTH_SECRET?: string;
@@ -188,12 +184,12 @@ function filterVehicles(list: Vehicle[], query: Record<string, string>): Vehicle
   return result;
 }
 
-async function readVehicles(db: D1Database): Promise<Vehicle[]> {
+async function readVehicles(db: PgDatabase): Promise<Vehicle[]> {
   const { results } = await db.prepare('SELECT data FROM app_vehicles ORDER BY position').all<{ data: string }>();
   return results.map((row) => JSON.parse(row.data) as Vehicle);
 }
 
-async function handleApi(request: Request, env: Env, url: URL): Promise<Response> {
+async function handleApi(request: Request, env: Env, url: URL, ctx?: WorkerContext): Promise<Response> {
   const path = url.pathname.replace(/\/+$/, '') || '/';
 
   // Authentification Better Auth (toutes méthodes) et favoris du compte.
@@ -212,6 +208,14 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
   if (path === '/api/account' && request.method === 'DELETE') {
     return handleAccountDelete(request, env);
   }
+
+  // Administration et annonces (worker/admin.ts).
+  const adminResponse = await handleAdminRoute(request, env, url);
+  if (adminResponse) return adminResponse;
+
+  // Messagerie, alertes et centres d'intérêt (worker/social.ts).
+  const socialResponse = await handleSocialRoute(request, env, url, ctx);
+  if (socialResponse) return socialResponse;
 
   // Données client, petites routes et administration légère (worker/client.ts).
   const clientResponse = await handleClientRoute(request, env, url);
@@ -267,26 +271,30 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
   const mediaMatch = path.match(/^\/api\/media\/([^/]+)$/);
   if (request.method === 'GET' && mediaMatch) {
     const id = decodeURIComponent(mediaMatch[1]);
-    const meta = await env.DB.prepare('SELECT mime, byte_size FROM app_media WHERE id = ?')
+    const meta = await env.DB.prepare('SELECT mime, data FROM app_media WHERE id = ?')
       .bind(id)
-      .first<{ mime: string; byte_size: number }>();
+      .first<{ mime: string; data: ArrayBuffer | number[] | Uint8Array }>();
     if (!meta) return json({ error: 'Image introuvable.' }, 404);
 
-    const { results } = await env.DB.prepare(
-      'SELECT data FROM app_media_chunks WHERE id = ? ORDER BY chunk_index'
-    )
-      .bind(id)
-      .all<{ data: ArrayBuffer | number[] }>();
-
-    const total = results.reduce((sum, row) => sum + toBytes(row.data).byteLength, 0);
-    const bytes = new Uint8Array(total);
-    let offset = 0;
-    for (const row of results) {
-      const chunk = toBytes(row.data);
-      bytes.set(chunk, offset);
-      offset += chunk.byteLength;
+    // PostgreSQL garde la photo entière dans app_media.data ; si elle est vide
+    // (anciennes lignes D1), on reconstitue l'image depuis les blocs.
+    let bytes = toBytes(meta.data);
+    if (bytes.byteLength === 0) {
+      const { results } = await env.DB.prepare(
+        'SELECT data FROM app_media_chunks WHERE id = ? ORDER BY chunk_index'
+      )
+        .bind(id)
+        .all<{ data: ArrayBuffer | number[] }>();
+      const total = results.reduce((sum, row) => sum + toBytes(row.data).byteLength, 0);
+      bytes = new Uint8Array(total);
+      let offset = 0;
+      for (const row of results) {
+        const chunk = toBytes(row.data);
+        bytes.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
     }
-    if (total === 0) return json({ error: 'Image illisible.' }, 500);
+    if (bytes.byteLength === 0) return json({ error: 'Image illisible.' }, 500);
 
     return new Response(bytes, {
       headers: {
@@ -311,14 +319,24 @@ async function serveStatic(request: Request, env: Env, url: URL): Promise<Respon
 }
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx: WorkerContext): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === '/api' || url.pathname.startsWith('/api/')) {
+      // Une connexion PostgreSQL par requête : Hyperdrive gère le regroupement.
+      const connectionString = env.HYPERDRIVE?.connectionString || '';
+      if (!connectionString) {
+        console.error('[worker] Binding HYPERDRIVE absent ou sans chaîne de connexion.');
+        return json({ error: 'Base de données non configurée.' }, 503);
+      }
+      const db = createPgDatabase(connectionString);
+      const requestEnv: Env = { ...env, DB: db };
       try {
-        return await handleApi(request, env, url);
+        return await handleApi(request, requestEnv, url, ctx);
       } catch (err) {
         console.error('[worker] Erreur API :', err);
         return json({ error: 'Erreur interne.' }, 500);
+      } finally {
+        await db.close();
       }
     }
     return serveStatic(request, env, url);

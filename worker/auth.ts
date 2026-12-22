@@ -1,10 +1,9 @@
 /**
- * Authentification Better Auth sur D1 + favoris du compte, pour le Worker.
+ * Authentification Better Auth sur PostgreSQL (via Hyperdrive) + favoris du compte.
  *
- * Better Auth détecte le binding D1 (prepare + batch + exec) et utilise son
- * dialecte SQLite intégré : mêmes tables que la version Neon (`user`,
- * `session`, `account`, `verification`), plus `account_favorites` et
- * `app_rate_limits` (voir migrations/0001_init.sql).
+ * Better Auth reçoit `db.pool` et utilise son dialecte PostgreSQL : tables
+ * `user`, `session`, `account`, `verification`, plus `account_favorites` et
+ * `app_rate_limits`.
  *
  * Variables attendues en secrets/vars du Worker :
  *   BETTER_AUTH_SECRET   secret de signature des sessions (32 caractères min.)
@@ -74,7 +73,7 @@ async function sendMail(
   }
 }
 
-// ==================== LIMITE DE DÉBIT (D1) ====================
+// ==================== LIMITE DE DÉBIT (POSTGRESQL) ====================
 
 interface RateLimitRule {
   window: number; // secondes
@@ -90,7 +89,7 @@ interface RateLimitStore {
   consume(key: string, rule: RateLimitRule): Promise<RateLimitDecision>;
 }
 
-/** Repli en mémoire si D1 ne répond pas : un comptage impossible ne bloque pas la connexion. */
+/** Repli en mémoire si la base ne répond pas : un comptage impossible ne bloque pas la connexion. */
 function createMemoryRateLimitStore(): RateLimitStore {
   const buckets = new Map<string, { count: number; resetAt: number }>();
   return {
@@ -123,7 +122,7 @@ const CONSUME_SQL = `
   RETURNING count, reset_at
 `;
 
-function createD1RateLimitStore(db: Env['DB']): RateLimitStore {
+function createRateLimitStore(db: Env['DB']): RateLimitStore {
   const fallback = createMemoryRateLimitStore();
   return {
     async consume(key, rule) {
@@ -140,7 +139,7 @@ function createD1RateLimitStore(db: Env['DB']): RateLimitStore {
         return { allowed, retryAfter: allowed ? null : Math.max(1, secondsLeft) };
       } catch (error) {
         console.error(
-          '[RateLimit] Comptage D1 impossible, repli en mémoire :',
+          '[RateLimit] Comptage en base impossible, repli en mémoire :',
           error instanceof Error ? error.message : error
         );
         return fallback.consume(key, rule);
@@ -155,6 +154,7 @@ export interface SessionUser {
   id: string;
   email: string;
   name: string;
+  image?: string | null;
   emailVerified?: boolean;
   createdAt?: string | Date;
 }
@@ -195,13 +195,13 @@ function sameAuthConfig(a: AuthConfig, b: AuthConfig): boolean {
   );
 }
 
-// Une instance par isolate : on la garde tant que la configuration ne change pas.
-// Les fermetures (e-mails, limite de débit) utilisent la configuration capturée,
-// pas l'objet `env` de la requête.
-let cachedAuth: { config: AuthConfig; auth: WorkerAuth } | null = null;
+// Une instance par base de requête (donc par requête HTTP, voir worker/index.ts) :
+// la connexion PostgreSQL ne doit pas survivre à la requête. Les fermetures
+// (e-mails, limite de débit) utilisent la configuration capturée.
+const authCache = new WeakMap<object, { config: AuthConfig; auth: WorkerAuth }>();
 
 function authIssue(env: Env): string | null {
-  if (!env.DB) return 'Base D1 non configurée : comptes et synchronisation indisponibles.';
+  if (!env.DB) return 'Base de données non configurée : comptes et synchronisation indisponibles.';
   const secret = (env.BETTER_AUTH_SECRET || '').trim();
   if (secret.length < 32) return 'BETTER_AUTH_SECRET est absent ou trop court (32 caractères minimum).';
   return null;
@@ -210,10 +210,11 @@ function authIssue(env: Env): string | null {
 function getWorkerAuth(env: Env): WorkerAuth | null {
   if (authIssue(env)) return null;
 
-  const config = authConfigFrom(env);
-  if (cachedAuth && sameAuthConfig(cachedAuth.config, config)) return cachedAuth.auth;
-
   const db = env.DB;
+  const config = authConfigFrom(env);
+  const cached = authCache.get(db);
+  if (cached && sameAuthConfig(cached.config, config)) return cached.auth;
+
   const mail: MailConfig = { apiKey: config.apiKey, mailFrom: config.mailFrom };
   const baseURL = config.baseURL || 'http://localhost:8787';
   const trustedOrigins = Array.from(
@@ -235,7 +236,7 @@ function getWorkerAuth(env: Env): WorkerAuth | null {
     secret: config.secret,
     baseURL,
     basePath: '/api/auth',
-    database: db as never,
+    database: db.pool as never,
     trustedOrigins,
     emailAndPassword: {
       enabled: true,
@@ -301,11 +302,11 @@ function getWorkerAuth(env: Env): WorkerAuth | null {
       customRules: {
         '/sign-in/*': { window: 900, max: 10 },
       },
-      customStorage: createD1RateLimitStore(db),
+      customStorage: createRateLimitStore(db),
     },
   }) as unknown as WorkerAuth;
 
-  cachedAuth = { config, auth };
+  authCache.set(db, { config, auth });
   return auth;
 }
 
@@ -633,19 +634,19 @@ export async function handleAccountDelete(request: Request, env: Env): Promise<R
     const statements = [
       env.DB.prepare('DELETE FROM account_favorites WHERE user_id = ?').bind(user.id),
       env.DB.prepare(
-        "DELETE FROM app_records WHERE collection = 'alerts' AND json_extract(data, '$.ownerId') = ?"
+        "DELETE FROM app_records WHERE collection = 'alerts' AND data->>'ownerId' = ?"
       ).bind(ownerId),
       env.DB.prepare(
-        "DELETE FROM app_records WHERE collection = 'alertNotifications' AND json_extract(data, '$.ownerId') = ?"
+        "DELETE FROM app_records WHERE collection = 'alertNotifications' AND data->>'ownerId' = ?"
       ).bind(ownerId),
       env.DB.prepare("DELETE FROM app_records WHERE collection = 'userInterests' AND id = ?").bind(user.id),
       env.DB.prepare(
-        "DELETE FROM app_records WHERE collection = 'clientState' AND (json_extract(data, '$.ownerId') = ? OR lower(json_extract(data, '$.buyerEmail')) = ?)"
+        "DELETE FROM app_records WHERE collection = 'clientState' AND (data->>'ownerId' = ? OR lower(data->>'buyerEmail') = ?)"
       ).bind(ownerId, email),
     ];
 
     const { results: conversationRows } = await env.DB.prepare(
-      "SELECT id FROM app_conversations WHERE json_extract(data, '$.buyerId') = ? OR lower(json_extract(data, '$.buyerEmail')) = ?"
+      "SELECT id FROM app_conversations WHERE data->>'buyerId' = ? OR lower(data->>'buyerEmail') = ?"
     )
       .bind(user.id, email)
       .all<{ id: string }>();

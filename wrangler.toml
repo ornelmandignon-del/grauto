@@ -3,11 +3,12 @@ main = "worker/index.ts"
 compatibility_date = "2026-12-01"
 compatibility_flags = ["nodejs_compat"]
 
-# Base D1 (SQLite) qui remplace Neon. La base grauto-db existe deja et contient
-# les donnees. En local, wrangler cree une base vide et applique migrations/.
-d1_databases = [
-  { binding = "DB", database_name = "grauto-db", database_id = "83456768-42d1-4ca5-9bf4-96c0d6e10ec8", migrations_dir = "migrations" }
-]
+# Base PostgreSQL Supabase (projet grauto-db), via Hyperdrive.
+# En local, définir CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE
+# avec la chaîne de connexion Supabase (voir .env.supabase).
+[[hyperdrive]]
+binding = "HYPERDRIVE"
+id = "2b786de83b994406851f9a99543b410d"
 
 # Fichiers statiques construits par Vite (dist/). Les fichiers existants sont
 # servis directement ; le reste passe par le Worker (API, repli SPA).
