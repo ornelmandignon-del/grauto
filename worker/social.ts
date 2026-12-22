@@ -36,10 +36,6 @@ function newId(prefix: string): string {
   return `${prefix}-${crypto.randomUUID()}`;
 }
 
-function cleanString(value: unknown, maxLength: number): string {
-  return typeof value === 'string' ? value.trim().slice(0, maxLength) : '';
-}
-
 async function readBody(request: Request): Promise<Row | Response> {
   const parsed = await readJsonBody(request, SMALL_BODY);
   if (parsed.ok === false) return jsonBodyError(parsed.reason);

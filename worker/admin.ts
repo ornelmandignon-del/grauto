@@ -14,13 +14,7 @@
  */
 import { Buffer } from 'node:buffer';
 import { getAccountUser, requireAdmin } from './auth';
-import {
-  deleteRecord,
-  listRecords,
-  readRecord,
-  resolveClientOwner,
-  writeRecord,
-} from './client';
+import { listRecords, readRecord, resolveClientOwner, writeRecord } from './client';
 import { json, jsonBodyError, readJsonBody } from './http';
 import type { Env } from './index';
 
@@ -301,13 +295,14 @@ export async function handleAdminRoute(request: Request, env: Env, url: URL): Pr
     const publisher = await getAccountUser(request, env);
     const now = new Date().toISOString();
     const title = data.title || `${data.specs?.brand} ${data.specs?.model} ${data.specs?.year}`;
+    const price = Number(data.price) || 0;
     const newVehicle: Row = {
       id: `veh-${crypto.randomUUID()}`,
       title,
       slug: String(data.title || `${data.specs?.brand}-${data.specs?.model}`)
         .toLowerCase()
         .replace(/\s+/g, '-'),
-      price: Number(data.price) || 0,
+      price,
       originalPrice: optionalNumber(data.originalPrice),
       negotiable: Boolean(data.negotiable),
       condition: data.condition || 'Occasion',
@@ -360,7 +355,7 @@ export async function handleAdminRoute(request: Request, env: Env, url: URL): Pr
       favoritesCount: 0,
       createdAt: now,
       updatedAt: now,
-      priceHistory: [{ date: now.split('T')[0], price: Number(data.price) || 0 }],
+      priceHistory: [{ date: now.split('T')[0], price }],
     };
     // Nouvelle annonce en tête de liste : position plus petite que toutes les autres.
     await db
@@ -443,7 +438,7 @@ export async function handleAdminRoute(request: Request, env: Env, url: URL): Pr
     await saveVehicle(db, vehicle);
     return json({
       success: true,
-      message: `Baisse de prix de ${(amount ?? 0).toLocaleString('fr-FR')} € simulée pour ${vehicle.title} !`,
+      message: `Baisse de prix de ${amount.toLocaleString('fr-FR')} € simulée pour ${vehicle.title} !`,
       oldPrice,
       newPrice,
       vehicle,
@@ -516,7 +511,7 @@ export async function handleAdminRoute(request: Request, env: Env, url: URL): Pr
       delete next.reviewedAt;
       delete next.reviewedBy;
     } else {
-      const adminUser = await getAccountUser(request, env).catch(() => null);
+      const adminUser = await getAccountUser(request, env);
       next.reviewedAt = new Date().toISOString();
       next.reviewedBy = adminUser?.email || 'admin';
     }

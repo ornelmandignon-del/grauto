@@ -6,7 +6,7 @@
  * (préférences, comportement, 4x, réservations, avis, appareils) ou dans les
  * collections simples (`favorites`, `reports`, `subscribers`, `categories`).
  */
-import { getAccountUser, getMailStatus, isAdminSession, requireAdmin } from './auth';
+import { getAccountUser, getMailStatus, requireAdmin } from './auth';
 import { json, jsonBodyError, readJsonBody } from './http';
 import type { Env } from './index';
 
