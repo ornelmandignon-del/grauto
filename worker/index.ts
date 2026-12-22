@@ -18,14 +18,15 @@
  *                                (données client et petites routes, voir worker/client.ts)
  *   /api/chat/*, /api/alerts/*, /api/user-interests/*, /api/recommendations/collaborative,
  *   /api/cron/alert-digests     (messagerie, alertes, centres d'intérêt, résumés, voir worker/social.ts)
+ *   /api/ai/pitch, /api/ai/recommendations, /api/ai/chatbot,
+ *   /api/vehicles/estimate-price, /api/vehicles/:id/price-estimate, /api/sitemap
+ *                                (IA, estimateur de prix et sitemap, voir worker/ai.ts)
  *
  * Tâche planifiée : le handler scheduled envoie les résumés d'alertes et de messagerie
  * arrivés à échéance (déclencheur cron défini dans wrangler.toml).
  *
  * Toute autre route /api répond 404. Les fichiers statiques et le repli SPA
  * viennent du binding ASSETS (dossier dist/).
- *
- * Le reste du serveur Express (IA, recommandations) n'est pas encore porté.
  */
 import {
   handleAuth,
@@ -36,6 +37,7 @@ import {
   isAdminSession,
 } from './auth';
 import { handleAdminRoute } from './admin';
+import { handleAiRoute } from './ai';
 import { handleClientRoute } from './client';
 import {
   handleSocialRoute,
@@ -67,6 +69,7 @@ export interface Env {
   ADMIN_EMAILS?: string;
   ADMIN_TOKEN?: string;
   CRON_SECRET?: string;
+  GEMINI_API_KEY?: string;
   /** Mode d'envoi des e-mails : « dry-run » (ou test, noop) simule sans appel réseau. */
   MAIL_MODE?: string;
 }
@@ -200,7 +203,7 @@ async function readVehicles(db: PgDatabase): Promise<Vehicle[]> {
   return results.map((row) => JSON.parse(row.data) as Vehicle);
 }
 
-async function handleApi(request: Request, env: Env, url: URL, ctx?: WorkerContext): Promise<Response> {
+export async function handleApi(request: Request, env: Env, url: URL, ctx?: WorkerContext): Promise<Response> {
   const path = url.pathname.replace(/\/+$/, '') || '/';
 
   // Authentification Better Auth (toutes méthodes) et favoris du compte.
@@ -231,6 +234,10 @@ async function handleApi(request: Request, env: Env, url: URL, ctx?: WorkerConte
   // Données client, petites routes et administration légère (worker/client.ts).
   const clientResponse = await handleClientRoute(request, env, url);
   if (clientResponse) return clientResponse;
+
+  // IA, estimateur de prix et sitemap (worker/ai.ts).
+  const aiResponse = await handleAiRoute(request, env, url);
+  if (aiResponse) return aiResponse;
 
   if (request.method === 'GET' && path === '/api/health') {
     let database: 'ok' | 'error' = 'ok';
