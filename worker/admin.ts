@@ -16,6 +16,7 @@ import { Buffer } from 'node:buffer';
 import { getAccountUser, requireAdmin } from './auth';
 import { listRecords, readRecord, resolveClientOwner, writeRecord } from './client';
 import { json, jsonBodyError, readJsonBody } from './http';
+import { triggerPriceDropAlerts, triggerSavedSearchAlerts } from './social';
 import type { Env } from './index';
 
 type Row = Record<string, any>;
@@ -365,6 +366,7 @@ export async function handleAdminRoute(request: Request, env: Env, url: URL): Pr
       )
       .bind(newVehicle.id, JSON.stringify(newVehicle), now)
       .run();
+    await triggerSavedSearchAlerts(db, env, newVehicle);
     return json(newVehicle, 201);
   }
 
@@ -392,6 +394,7 @@ export async function handleAdminRoute(request: Request, env: Env, url: URL): Pr
       updated.priceHistory.push({ date: new Date().toISOString().split('T')[0], price: newPrice });
     }
     await saveVehicle(db, updated);
+    if (newPrice < oldPrice) await triggerPriceDropAlerts(db, env, updated, oldPrice, newPrice);
     return json(updated);
   }
 
@@ -436,6 +439,7 @@ export async function handleAdminRoute(request: Request, env: Env, url: URL): Pr
       await writeRecord(db, 'alerts', alert.id, alert);
     }
     await saveVehicle(db, vehicle);
+    await triggerPriceDropAlerts(db, env, vehicle, oldPrice, newPrice);
     return json({
       success: true,
       message: `Baisse de prix de ${amount.toLocaleString('fr-FR')} € simulée pour ${vehicle.title} !`,

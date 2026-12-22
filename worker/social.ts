@@ -8,9 +8,17 @@
  * Messagerie : /api/chat/conversations (liste, création, messages, lecture,
  *   notifications, blocage, signalement)
  *
- * Les e-mails (alertes, résumés, messages, réponse du vendeur) ne sont pas
- * encore envoyés depuis le Worker.
+ * Les e-mails (alertes, résumés, messages, réponse du vendeur) sont envoyés
+ * via Resend. Avec MAIL_MODE=dry-run (ou test, noop), aucun appel réseau n'est
+ * fait : l'envoi est seulement journalisé et considéré comme réussi.
  */
+import {
+  renderAlertDigestEmail,
+  renderMessageDigestEmail,
+  renderNewMessageEmail,
+  renderPriceDropAlertEmail,
+  renderSavedSearchAlertEmail,
+} from '../mailer';
 import { getAccountUser } from './auth';
 import { deleteRecord, listRecords, readRecord, resolveClientOwner, writeRecord } from './client';
 import { createPgDatabase } from './db';
@@ -31,6 +39,8 @@ const OWNER_REQUIRED = { error: "Session ou identifiant d'appareil requis." };
 const CHAT_MESSAGE_RATE_LIMIT = { window: 60, max: 20 };
 const CHAT_CONVERSATION_RATE_LIMIT = { window: 600, max: 5 };
 const CHAT_REPORT_RATE_LIMIT = { window: 600, max: 5 };
+
+const EMAIL_PATTERN = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
 
 function newId(prefix: string): string {
   return `${prefix}-${crypto.randomUUID()}`;
@@ -219,6 +229,427 @@ async function unsubscribeAlert(db: Env['DB'], alert: Row): Promise<void> {
     changed = true;
   }
   if (changed) await writeRecord(db, 'alerts', alert.id, alert);
+}
+
+// ==================== E-MAILS D'ALERTE ET DE MESSAGERIE ====================
+
+function isMailDryRun(env: Env): boolean {
+  return /^(dry-run|dry_run|test|noop)$/i.test((env.MAIL_MODE || '').trim());
+}
+
+function publicAppUrl(env: Env): string {
+  return (env.BETTER_AUTH_URL || 'http://localhost:8787').replace(/\/+$/, '');
+}
+
+function vehiclePublicUrl(env: Env, vehicleId: string): string {
+  return `${publicAppUrl(env)}/#/vehicule/${encodeURIComponent(vehicleId)}`;
+}
+
+function alertsManagerUrl(env: Env): string {
+  return `${publicAppUrl(env)}/#/alertes`;
+}
+
+/** Jeton signé, sans état, qui autorise la désinscription d'une seule alerte. */
+async function alertUnsubscribeToken(env: Env, alert: Row): Promise<string | null> {
+  const secret = unsubscribeSecret(env);
+  if (!secret || !alert.ownerId || !alert.id) return null;
+  const payload = bytesToBase64Url(new TextEncoder().encode(`${alert.id}|${alert.ownerId}`));
+  const signature = await hmacBase64Url(secret, payload);
+  return `${payload}.${signature}`;
+}
+
+async function alertUnsubscribeUrl(env: Env, alert: Row): Promise<string | undefined> {
+  const token = await alertUnsubscribeToken(env, alert);
+  if (!token) return undefined;
+  return `${publicAppUrl(env)}/api/alerts/unsubscribe?token=${encodeURIComponent(token)}`;
+}
+
+async function alertUnsubscribeHeaders(env: Env, alert: Row): Promise<Record<string, string> | undefined> {
+  const url = await alertUnsubscribeUrl(env, alert);
+  return url ? { 'List-Unsubscribe': `<${url}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' } : undefined;
+}
+
+/**
+ * Envoie un e-mail via Resend, ou le simule en mode dry-run.
+ * Renvoie false (sans lever) si le destinataire ou la configuration manque.
+ */
+async function sendEmail(
+  env: Env,
+  toRaw: string | undefined,
+  email: { subject: string; html: string; text: string },
+  headers?: Record<string, string>
+): Promise<boolean> {
+  const to = (toRaw || '').trim();
+  if (!to || !EMAIL_PATTERN.test(to)) {
+    console.error(`[Mail] E-mail non envoyé (${email.subject}) : adresse destinataire absente ou invalide.`);
+    return false;
+  }
+  if (isMailDryRun(env)) {
+    console.log(`[Mail][dry-run] Envoi simulé : ${email.subject}`);
+    return true;
+  }
+  const apiKey = (env.RESEND_API_KEY || '').trim();
+  const mailFrom = (env.MAIL_FROM || '').trim();
+  if (!apiKey || !mailFrom) {
+    console.error(`[Mail] E-mail non envoyé (${email.subject}) : RESEND_API_KEY ou MAIL_FROM absent.`);
+    return false;
+  }
+  try {
+    const response = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        from: mailFrom,
+        to: [to],
+        subject: email.subject,
+        html: email.html,
+        text: email.text,
+        ...(headers && Object.keys(headers).length > 0 ? { headers } : {}),
+      }),
+    });
+    if (!response.ok) {
+      const detail = await response.text().catch(() => '');
+      console.error(`[Mail] Envoi refusé (${response.status}) : ${detail.slice(0, 200)}`);
+      return false;
+    }
+    console.log(`[Mail] Envoyé : ${email.subject}`);
+    return true;
+  } catch (error) {
+    console.error('[Mail] Envoi impossible :', error instanceof Error ? error.message : error);
+    return false;
+  }
+}
+
+function formatAlertEuro(value: number): string {
+  return `${new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 }).format(value)} €`;
+}
+
+/** Ajoute un événement au résumé e-mail en attente au lieu de l'envoyer tout de suite. */
+function queueAlertEmailEvent(alert: Row, event: Row, now: Date): void {
+  const pending: Row[] = Array.isArray(alert.pendingEmailEvents) ? alert.pendingEmailEvents : [];
+  const index = pending.findIndex((item) => item.vehicleId === event.vehicleId);
+  if (index === -1) pending.push(event);
+  else pending[index] = event;
+  alert.pendingEmailEvents = pending;
+  if (!alert.emailDigestDueAt && (alert.frequency === 'daily' || alert.frequency === 'weekly')) {
+    alert.emailDigestDueAt = nextDigestDueAt(alert.frequency, now);
+  }
+}
+
+/** Envoie les résumés d'alertes arrivés à échéance (quotidien 18h, hebdomadaire lundi 9h). */
+export async function flushDueAlertDigests(db: Env['DB'], env: Env, now: Date = new Date()): Promise<void> {
+  const alerts = await listRecords(db, 'alerts');
+  for (const alert of alerts) {
+    const pending = alert.pendingEmailEvents;
+    if (!Array.isArray(pending) || pending.length === 0) continue;
+    if (!alert.active || !alert.ownerId) continue;
+
+    const channels = getAlertChannels(alert);
+    if (!channels.email) {
+      delete alert.pendingEmailEvents;
+      delete alert.emailDigestDueAt;
+      await writeRecord(db, 'alerts', alert.id, alert);
+      continue;
+    }
+
+    const frequency = alert.frequency === 'weekly' ? 'weekly' : alert.frequency === 'daily' ? 'daily' : 'instant';
+    const dueAt = frequency === 'instant' ? 0 : alert.emailDigestDueAt ? Date.parse(alert.emailDigestDueAt) : 0;
+    if (!Number.isFinite(dueAt) || dueAt > now.getTime()) continue;
+
+    const items = pending.map((event: Row) => {
+      if (event.type === 'new_search_match') {
+        return {
+          title: event.vehicleTitle,
+          detail: `Nouveau véhicule correspondant à « ${event.searchTitle || 'Recherche enregistrée'} » : ${formatAlertEuro(event.newPrice ?? 0)}.`,
+          url: event.vehicleUrl,
+        };
+      }
+      const oldPrice = event.oldPrice ?? 0;
+      const newPrice = event.newPrice ?? 0;
+      const drop = Math.max(0, oldPrice - newPrice);
+      return {
+        title: event.vehicleTitle,
+        detail:
+          `Prix passé de ${formatAlertEuro(oldPrice)} à ${formatAlertEuro(newPrice)} (-${formatAlertEuro(drop)})` +
+          (event.targetPrice ? ` ; seuil cible ${formatAlertEuro(event.targetPrice)} atteint.` : '.'),
+        url: event.vehicleUrl,
+      };
+    });
+
+    const email = renderAlertDigestEmail({
+      frequency: frequency === 'weekly' ? 'weekly' : 'daily',
+      items,
+      appUrl: `${publicAppUrl(env)}/#/`,
+      alertsUrl: alertsManagerUrl(env),
+      unsubscribeUrl: await alertUnsubscribeUrl(env, alert),
+    });
+    const sent = await sendEmail(env, alert.email, email, await alertUnsubscribeHeaders(env, alert));
+    if (sent) {
+      delete alert.pendingEmailEvents;
+      delete alert.emailDigestDueAt;
+      alert.lastTriggeredAt = now.toISOString();
+    } else {
+      // Échec d'envoi : on réessaie plus tard sans perdre les événements.
+      alert.emailDigestDueAt = new Date(now.getTime() + 15 * 60_000).toISOString();
+    }
+    await writeRecord(db, 'alerts', alert.id, alert);
+  }
+}
+
+function messageTextExcerpt(text: string, maxLength = 240): string {
+  const clean = (text || '').replace(/\s+/g, ' ').trim();
+  if (clean.length <= maxLength) return clean;
+  return `${clean.slice(0, maxLength - 1)}…`;
+}
+
+/** Prévient l'acheteur d'un nouveau message selon le canal et la fréquence choisis. */
+async function notifyBuyerOfNewMessage(env: Env, conv: Row, message: Row): Promise<void> {
+  const channels = getConversationChannels(conv);
+  if (!channels.email) return;
+  const appUrl = `${publicAppUrl(env)}/#/`;
+  const frequency =
+    conv.notifyFrequency === 'weekly' ? 'weekly' : conv.notifyFrequency === 'daily' ? 'daily' : 'instant';
+
+  if (frequency === 'instant') {
+    await sendEmail(
+      env,
+      conv.buyerEmail,
+      renderNewMessageEmail({
+        senderName: message.senderName,
+        vehicleTitle: conv.vehicleTitle,
+        messageText: message.text,
+        appUrl,
+      })
+    );
+    return;
+  }
+
+  const now = new Date();
+  const pending: Row[] = Array.isArray(conv.pendingMessageEvents) ? conv.pendingMessageEvents : [];
+  const event: Row = {
+    messageId: message.id,
+    senderName: message.senderName,
+    text: messageTextExcerpt(message.text),
+    createdAt: message.timestamp,
+  };
+  const index = pending.findIndex((item) => item.messageId === event.messageId);
+  if (index === -1) pending.push(event);
+  else pending[index] = event;
+  conv.pendingMessageEvents = pending.slice(-50);
+  if (!conv.messageDigestDueAt) {
+    conv.messageDigestDueAt = nextDigestDueAt(frequency, now);
+  }
+}
+
+/** Envoie les résumés e-mail des nouveaux messages arrivés à échéance. */
+export async function flushDueMessageDigests(db: Env['DB'], env: Env, now: Date = new Date()): Promise<void> {
+  const conversations = await listConversations(db);
+  for (const conv of conversations) {
+    const pending = conv.pendingMessageEvents;
+    if (!Array.isArray(pending) || pending.length === 0) continue;
+
+    const channels = getConversationChannels(conv);
+    if (!channels.email) {
+      delete conv.pendingMessageEvents;
+      delete conv.messageDigestDueAt;
+      await saveConversation(db, conv);
+      continue;
+    }
+
+    const frequency =
+      conv.notifyFrequency === 'weekly' ? 'weekly' : conv.notifyFrequency === 'daily' ? 'daily' : 'instant';
+    const dueAt =
+      frequency === 'instant' ? 0 : conv.messageDigestDueAt ? Date.parse(conv.messageDigestDueAt) : 0;
+    if (!Number.isFinite(dueAt) || dueAt > now.getTime()) continue;
+
+    const email = renderMessageDigestEmail({
+      frequency,
+      items: pending.map((event: Row) => ({
+        senderName: event.senderName,
+        vehicleTitle: conv.vehicleTitle,
+        messageText: event.text,
+      })),
+      appUrl: `${publicAppUrl(env)}/#/`,
+    });
+    const sent = await sendEmail(env, conv.buyerEmail, email);
+    if (sent) {
+      delete conv.pendingMessageEvents;
+      delete conv.messageDigestDueAt;
+    } else {
+      // Échec d'envoi : on réessaie plus tard sans perdre les messages.
+      conv.messageDigestDueAt = new Date(now.getTime() + 15 * 60_000).toISOString();
+    }
+    await saveConversation(db, conv);
+  }
+}
+
+/** Prévient les alertes de baisse de prix (notification dans l'application et/ou e-mail). */
+export async function triggerPriceDropAlerts(
+  db: Env['DB'],
+  env: Env,
+  vehicle: Row,
+  oldPrice: number,
+  newPrice: number
+): Promise<void> {
+  if (newPrice >= oldPrice) return;
+  const priceDrop = oldPrice - newPrice;
+  const dropPercent = Math.round((priceDrop / oldPrice) * 100);
+  const now = new Date();
+  const alerts = await listRecords(db, 'alerts');
+
+  for (const alert of alerts) {
+    if (!alert.active || !alert.ownerId || alert.type !== 'vehicle_price_drop' || alert.vehicleId !== vehicle.id) continue;
+    if (alert.targetPrice && newPrice > alert.targetPrice) continue;
+    const channels = getAlertChannels(alert);
+
+    if (channels.inApp) {
+      const notif: Row = {
+        id: newId('notif'),
+        ownerId: alert.ownerId,
+        alertId: alert.id,
+        type: 'price_drop',
+        title: `🔥 Baisse de prix sur ${vehicle.title}`,
+        message: `Le prix a baissé de ${(oldPrice ?? 0).toLocaleString('fr-FR')} € à ${(newPrice ?? 0).toLocaleString('fr-FR')} € (-${(priceDrop ?? 0).toLocaleString('fr-FR')} €, -${dropPercent}%).`,
+        vehicleId: vehicle.id,
+        vehicleTitle: vehicle.title,
+        vehicleImage: vehicle.images?.[0] || 'https://images.unsplash.com/photo-1552519507-da3b142c6e3d?auto=format&fit=crop&w=1200&q=80',
+        oldPrice,
+        newPrice,
+        createdAt: now.toISOString(),
+        read: false,
+      };
+      await writeRecordFirst(db, 'alertNotifications', notif.id, notif);
+    }
+
+    if (channels.email) {
+      if (alert.frequency === 'daily' || alert.frequency === 'weekly') {
+        queueAlertEmailEvent(
+          alert,
+          {
+            type: 'price_drop',
+            vehicleId: vehicle.id,
+            vehicleTitle: vehicle.title,
+            vehicleUrl: vehiclePublicUrl(env, vehicle.id),
+            oldPrice,
+            newPrice,
+            targetPrice: alert.targetPrice,
+            occurredAt: now.toISOString(),
+          },
+          now
+        );
+      } else {
+        await sendEmail(
+          env,
+          alert.email,
+          renderPriceDropAlertEmail({
+            vehicleTitle: vehicle.title,
+            oldPrice,
+            newPrice,
+            targetPrice: alert.targetPrice,
+            vehicleUrl: vehiclePublicUrl(env, vehicle.id),
+            alertsUrl: alertsManagerUrl(env),
+            unsubscribeUrl: await alertUnsubscribeUrl(env, alert),
+          }),
+          await alertUnsubscribeHeaders(env, alert)
+        );
+      }
+    }
+
+    alert.lastTriggeredAt = now.toISOString();
+    alert.currentPrice = newPrice;
+    await writeRecord(db, 'alerts', alert.id, alert);
+  }
+}
+
+/** Prévient les alertes de recherche enregistrée pour un nouveau véhicule. */
+export async function triggerSavedSearchAlerts(db: Env['DB'], env: Env, vehicle: Row): Promise<void> {
+  const now = new Date();
+  const alerts = await listRecords(db, 'alerts');
+
+  for (const alert of alerts) {
+    if (!alert.active || !alert.ownerId || alert.type !== 'saved_search') continue;
+    const c = alert.searchCriteria || {};
+    const specs = vehicle.specs || {};
+    const location = vehicle.location || {};
+    const lower = (value: unknown) => String(value ?? '').toLowerCase();
+
+    if (c.brand && c.brand !== 'All' && lower(specs.brand) !== lower(c.brand)) continue;
+    if (c.category && c.category !== 'All' && lower(vehicle.category) !== lower(c.category)) continue;
+    if (c.fuel && c.fuel !== 'All' && lower(specs.fuel) !== lower(c.fuel)) continue;
+    if (c.transmission && c.transmission !== 'All' && lower(specs.transmission) !== lower(c.transmission)) continue;
+    if (c.condition && c.condition !== 'All' && lower(vehicle.condition) !== lower(c.condition)) continue;
+    if (c.maxPrice && vehicle.price > c.maxPrice) continue;
+    if (c.minPrice && vehicle.price < c.minPrice) continue;
+    if (c.maxMileage && specs.mileage > c.maxMileage) continue;
+    if (c.minYear && specs.year < c.minYear) continue;
+    if (c.maxYear && specs.year > c.maxYear) continue;
+    if (c.city && c.city !== 'All' && lower(location.city) !== lower(c.city)) continue;
+    if (c.searchQuery && String(c.searchQuery).trim()) {
+      const q = String(c.searchQuery).trim().toLowerCase();
+      const match =
+        lower(vehicle.title).includes(q) ||
+        lower(specs.brand).includes(q) ||
+        lower(specs.model).includes(q) ||
+        lower(vehicle.description).includes(q) ||
+        lower(location.city).includes(q);
+      if (!match) continue;
+    }
+
+    const channels = getAlertChannels(alert);
+
+    if (channels.inApp) {
+      const notif: Row = {
+        id: newId('notif'),
+        ownerId: alert.ownerId,
+        alertId: alert.id,
+        type: 'new_search_match',
+        title: `✨ Nouveau véhicule : ${vehicle.title}`,
+        message: `Un nouveau véhicule correspondant à votre alerte "${alert.searchTitle || 'Recherche enregistrée'}" est en ligne à ${(vehicle.price ?? 0).toLocaleString('fr-FR')} €.`,
+        vehicleId: vehicle.id,
+        vehicleTitle: vehicle.title,
+        vehicleImage: vehicle.images?.[0] || 'https://images.unsplash.com/photo-1552519507-da3b142c6e3d?auto=format&fit=crop&w=1200&q=80',
+        newPrice: vehicle.price,
+        createdAt: now.toISOString(),
+        read: false,
+      };
+      await writeRecordFirst(db, 'alertNotifications', notif.id, notif);
+    }
+
+    if (channels.email) {
+      if (alert.frequency === 'daily' || alert.frequency === 'weekly') {
+        queueAlertEmailEvent(
+          alert,
+          {
+            type: 'new_search_match',
+            vehicleId: vehicle.id,
+            vehicleTitle: vehicle.title,
+            vehicleUrl: vehiclePublicUrl(env, vehicle.id),
+            newPrice: vehicle.price,
+            searchTitle: alert.searchTitle || 'Recherche enregistrée',
+            occurredAt: now.toISOString(),
+          },
+          now
+        );
+      } else {
+        await sendEmail(
+          env,
+          alert.email,
+          renderSavedSearchAlertEmail({
+            searchTitle: alert.searchTitle || 'Recherche enregistrée',
+            vehicleTitle: vehicle.title,
+            price: vehicle.price,
+            vehicleUrl: vehiclePublicUrl(env, vehicle.id),
+            alertsUrl: alertsManagerUrl(env),
+            unsubscribeUrl: await alertUnsubscribeUrl(env, alert),
+          }),
+          await alertUnsubscribeHeaders(env, alert)
+        );
+      }
+    }
+
+    alert.lastTriggeredAt = now.toISOString();
+    await writeRecord(db, 'alerts', alert.id, alert);
+  }
 }
 
 async function handleAlerts(request: Request, env: Env, url: URL): Promise<Response | null> {
@@ -647,6 +1078,7 @@ function scheduleSellerReply(env: Env, conversationId: string, offer: Row | unde
       conv.lastMessage = replyText;
       conv.lastMessageTimestamp = replyMsg.timestamp;
       conv.unreadCount = Number(conv.unreadCount || 0) + 1;
+      await notifyBuyerOfNewMessage(env, conv, replyMsg);
       await saveConversation(db, conv);
     } catch (err) {
       console.error('[Messagerie] Réponse automatique impossible :', err);
@@ -831,6 +1263,10 @@ async function handleChat(request: Request, env: Env, url: URL, ctx?: WorkerCont
         }
       }
       await saveConversation(db, conv);
+      // Passage en fréquence immédiate avec des messages en attente : on les envoie sans attendre le balayage.
+      if (channels.email && conv.pendingMessageEvents?.length && conv.notifyFrequency !== 'daily' && conv.notifyFrequency !== 'weekly') {
+        await flushDueMessageDigests(db, env);
+      }
       return json(conv);
     }
 
@@ -901,6 +1337,22 @@ export async function handleSocialRoute(
   ctx?: WorkerContext
 ): Promise<Response | null> {
   const path = url.pathname.replace(/\/+$/, '') || '/';
+  // Tâche planifiée : envoie les résumés d'alertes et de messagerie arrivés à échéance.
+  if (path === '/api/cron/alert-digests' && request.method === 'GET') {
+    const secret = (env.CRON_SECRET || '').trim();
+    if (!secret) return json({ error: 'CRON_SECRET non configuré.' }, 503);
+    if ((request.headers.get('authorization') || '') !== `Bearer ${secret}`) {
+      return json({ error: 'Accès refusé.' }, 401);
+    }
+    try {
+      await flushDueAlertDigests(env.DB, env);
+      await flushDueMessageDigests(env.DB, env);
+      return json({ ok: true });
+    } catch (err) {
+      console.error('[Alertes] Tâche planifiée impossible :', err);
+      return json({ error: 'Envoi des résumés impossible.' }, 500);
+    }
+  }
   if (path === '/api/alerts' || path.startsWith('/api/alerts/')) {
     return handleAlerts(request, env, url);
   }

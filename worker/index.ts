@@ -16,8 +16,8 @@
  *   /api/4x/*, /api/reservations, /api/feedback, /api/favorites, /api/reports,
  *   /api/newsletter/subscribe, /api/stats/*, /api/account/mail-status
  *                                (données client et petites routes, voir worker/client.ts)
- *   /api/chat/*, /api/alerts/*, /api/user-interests/*
- *                                (messagerie, alertes, centres d'intérêt, voir worker/social.ts)
+ *   /api/chat/*, /api/alerts/*, /api/user-interests/*, /api/cron/alert-digests
+ *                                (messagerie, alertes, centres d'intérêt, résumés, voir worker/social.ts)
  *
  * Toute autre route /api répond 404. Les fichiers statiques et le repli SPA
  * viennent du binding ASSETS (dossier dist/).
@@ -58,6 +58,9 @@ export interface Env {
   REQUIRE_EMAIL_VERIFICATION?: string;
   ADMIN_EMAILS?: string;
   ADMIN_TOKEN?: string;
+  CRON_SECRET?: string;
+  /** Mode d'envoi des e-mails : « dry-run » (ou test, noop) simule sans appel réseau. */
+  MAIL_MODE?: string;
 }
 
 /** Contenu d'une colonne BLOB D1, quel que soit le type reçu. */
