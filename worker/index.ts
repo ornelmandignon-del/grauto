@@ -16,8 +16,11 @@
  *   /api/4x/*, /api/reservations, /api/feedback, /api/favorites, /api/reports,
  *   /api/newsletter/subscribe, /api/stats/*, /api/account/mail-status
  *                                (données client et petites routes, voir worker/client.ts)
- *   /api/chat/*, /api/alerts/*, /api/user-interests/*, /api/cron/alert-digests
- *                                (messagerie, alertes, centres d'intérêt, résumés, voir worker/social.ts)
+ *   /api/chat/*, /api/alerts/*, /api/user-interests/*, /api/recommendations/collaborative,
+ *   /api/cron/alert-digests     (messagerie, alertes, centres d'intérêt, résumés, voir worker/social.ts)
+ *
+ * Tâche planifiée : le handler scheduled envoie les résumés d'alertes et de messagerie
+ * arrivés à échéance (déclencheur cron défini dans wrangler.toml).
  *
  * Toute autre route /api répond 404. Les fichiers statiques et le repli SPA
  * viennent du binding ASSETS (dossier dist/).
@@ -34,7 +37,12 @@ import {
 } from './auth';
 import { handleAdminRoute } from './admin';
 import { handleClientRoute } from './client';
-import { handleSocialRoute, type WorkerContext } from './social';
+import {
+  handleSocialRoute,
+  flushDueAlertDigests,
+  flushDueMessageDigests,
+  type WorkerContext,
+} from './social';
 import { createPgDatabase, type PgDatabase } from './db';
 import { json } from './http';
 
@@ -343,5 +351,25 @@ export default {
       }
     }
     return serveStatic(request, env, url);
+  },
+
+  // Tâche planifiée (Cloudflare Cron Triggers) : envoie les résumés arrivés à échéance.
+  async scheduled(_controller: unknown, env: Env, _ctx: WorkerContext): Promise<void> {
+    const connectionString = env.HYPERDRIVE?.connectionString || '';
+    if (!connectionString) {
+      console.error('[worker] Tâche planifiée : binding HYPERDRIVE absent ou sans chaîne de connexion.');
+      return;
+    }
+    const db = createPgDatabase(connectionString);
+    const requestEnv: Env = { ...env, DB: db };
+    try {
+      await flushDueAlertDigests(db, requestEnv);
+      await flushDueMessageDigests(db, requestEnv);
+    } catch (err) {
+      console.error('[worker] Tâche planifiée : envoi des résumés impossible.', err);
+      throw err;
+    } finally {
+      await db.close();
+    }
   },
 };

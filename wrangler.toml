@@ -17,3 +17,7 @@ directory = "./dist"
 binding = "ASSETS"
 not_found_handling = "none"
 html_handling = "none"
+
+# Envoi périodique des résumés d'alertes et de messagerie (handler scheduled).
+[triggers]
+crons = ["*/15 * * * *"]
