@@ -968,13 +968,25 @@ export const VehicleDetailModal: React.FC<VehicleDetailModalProps> = ({
                                   </span>
                                 </div>
                               </div>
-                              <button
-                                onClick={handleDownloadPDF}
-                                className=" text-slate-900 font-bold text-xs shadow-2xs transition flex items-center gap-1.5"
-                              >
-                                <Download className="w-3.5 h-3.5 text-slate-900" />
-                                <span>Télécharger</span>
-                              </button>
+                              {doc.url && doc.url !== '#' ? (
+                                <a
+                                  href={doc.url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className=" text-slate-900 font-bold text-xs shadow-2xs transition flex items-center gap-1.5"
+                                >
+                                  <Download className="w-3.5 h-3.5 text-slate-900" />
+                                  <span>Ouvrir</span>
+                                </a>
+                              ) : (
+                                <button
+                                  onClick={handleDownloadPDF}
+                                  className=" text-slate-900 font-bold text-xs shadow-2xs transition flex items-center gap-1.5"
+                                >
+                                  <Download className="w-3.5 h-3.5 text-slate-900" />
+                                  <span>Télécharger</span>
+                                </button>
+                              )}
                             </div>
                           ))}
                         </div>
