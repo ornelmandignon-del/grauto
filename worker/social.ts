@@ -974,6 +974,253 @@ async function handleUserInterests(request: Request, env: Env, url: URL): Promis
   return null;
 }
 
+// ==================== RECOMMANDATIONS COLLABORATIVES ====================
+
+function buildFeatureVector(profile: Row): Record<string, number> {
+  const vec: Record<string, number> = {};
+  (profile.clickedVehicleIds || []).forEach((id: string, idx: number) => {
+    const recencyWeight = Math.max(1.2, 2.6 - idx * 0.12);
+    vec[`veh:${id}`] = (vec[`veh:${id}`] || 0) + recencyWeight;
+  });
+  (profile.preferredBrands || []).forEach((b: string, idx: number) => {
+    const key = `brand:${b.toLowerCase()}`;
+    vec[key] = (vec[key] || 0) + Math.max(1.0, 2.0 - idx * 0.25);
+  });
+  (profile.preferredCategories || []).forEach((c: string, idx: number) => {
+    const key = `cat:${c.toLowerCase()}`;
+    vec[key] = (vec[key] || 0) + Math.max(0.9, 1.8 - idx * 0.25);
+  });
+  (profile.preferredFuels || []).forEach((f: string, idx: number) => {
+    const key = `fuel:${f.toLowerCase()}`;
+    vec[key] = (vec[key] || 0) + Math.max(0.7, 1.3 - idx * 0.2);
+  });
+  (profile.searchPreferences || []).forEach((sp: Row) => {
+    if (sp.brand) vec[`brand:${String(sp.brand).toLowerCase()}`] = (vec[`brand:${String(sp.brand).toLowerCase()}`] || 0) + 1.2;
+    if (sp.category) vec[`cat:${String(sp.category).toLowerCase()}`] = (vec[`cat:${String(sp.category).toLowerCase()}`] || 0) + 1.1;
+    if (sp.fuel) vec[`fuel:${String(sp.fuel).toLowerCase()}`] = (vec[`fuel:${String(sp.fuel).toLowerCase()}`] || 0) + 0.9;
+  });
+  if (profile.avgPriceSeen > 0) {
+    const bucket = profile.avgPriceSeen < 50000 ? 'budget_low' : profile.avgPriceSeen < 105000 ? 'budget_mid' : 'budget_high';
+    vec[`price:${bucket}`] = 1.4;
+  }
+  return vec;
+}
+
+function cosineSimilarity(a: Record<string, number>, b: Record<string, number>): number {
+  let dot = 0;
+  let magA = 0;
+  let magB = 0;
+  for (const k of Object.keys(a)) {
+    magA += a[k] * a[k];
+    if (b[k]) dot += a[k] * b[k];
+  }
+  for (const k of Object.keys(b)) {
+    magB += b[k] * b[k];
+  }
+  if (magA === 0 || magB === 0) return 0;
+  return dot / (Math.sqrt(magA) * Math.sqrt(magB));
+}
+
+function asStringList(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
+}
+
+async function handleCollaborativeRecommendations(request: Request, env: Env, url: URL): Promise<Response | null> {
+  const db = env.DB;
+  const path = url.pathname.replace(/\/+$/, '') || '/';
+  if (path !== '/api/recommendations/collaborative' || request.method !== 'POST') return null;
+
+  try {
+    const body = await readBody(request);
+    if (body instanceof Response) return body;
+    const owner = await resolveClientOwner(request, env, url, body);
+    const ownInterestId = owner ? owner.userId || owner.deviceId : null;
+    const { userId, userInterests: clientInterests, limit = 4 } = body || {};
+    const requestedLimit = Math.max(1, Math.min(Number(limit) || 4, 12));
+
+    let activeRecord: Row | null = null;
+    if (clientInterests) {
+      const sanitized = sanitizeInterestRecord({
+        ...(typeof clientInterests === 'object' ? clientInterests : {}),
+        userId: ownInterestId || clientInterests.userId || userId || 'guest-session',
+      });
+      if (sanitized) {
+        activeRecord = sanitized;
+        if (ownInterestId && sanitized.userId === ownInterestId && sanitized.totalInteractions > 0) {
+          await writeRecord(db, 'userInterests', sanitized.userId, sanitized);
+        }
+      }
+    } else if (typeof userId === 'string' && ownInterestId && userId === ownInterestId) {
+      activeRecord = await readRecord(db, 'userInterests', userId);
+    }
+
+    const fallbackProfile: Row = activeRecord || {
+      userId: 'guest-session',
+      clickedVehicleIds: [],
+      searchPreferences: [],
+      preferredBrands: [],
+      preferredCategories: [],
+      preferredFuels: [],
+      avgPriceSeen: 0,
+      avgPowerSeen: 0,
+      totalInteractions: 0,
+      updatedAt: new Date().toISOString(),
+    };
+    const profile: Row = {
+      ...fallbackProfile,
+      clickedVehicleIds: asStringList(fallbackProfile.clickedVehicleIds),
+      searchPreferences: Array.isArray(fallbackProfile.searchPreferences) ? fallbackProfile.searchPreferences : [],
+      preferredBrands: asStringList(fallbackProfile.preferredBrands),
+      preferredCategories: asStringList(fallbackProfile.preferredCategories),
+      preferredFuels: asStringList(fallbackProfile.preferredFuels),
+      avgPriceSeen: Number(fallbackProfile.avgPriceSeen) || 0,
+      avgPowerSeen: Number(fallbackProfile.avgPowerSeen) || 0,
+    };
+
+    const peerEntries = (await listRecords(db, 'userInterests'))
+      .filter((p) => p.userId !== profile.userId)
+      .map((p) => ({
+        ...p,
+        clickedVehicleIds: asStringList(p.clickedVehicleIds),
+        preferredBrands: asStringList(p.preferredBrands),
+        preferredCategories: asStringList(p.preferredCategories),
+        preferredFuels: asStringList(p.preferredFuels),
+      }));
+
+    const hasHistory =
+      profile.clickedVehicleIds.length > 0 ||
+      profile.searchPreferences.length > 0 ||
+      profile.preferredBrands.length > 0;
+
+    const targetVec = buildFeatureVector(profile);
+    const peerSimilarities = peerEntries.map((peer) => {
+      const sim = hasHistory ? cosineSimilarity(targetVec, buildFeatureVector(peer)) : 0.35;
+      return { peer, similarity: sim };
+    });
+    peerSimilarities.sort((a, b) => b.similarity - a.similarity);
+    const topPeers = peerSimilarities.filter((p) => p.similarity > 0.08);
+    const activePeers = topPeers.length > 0 ? topPeers : peerSimilarities.slice(0, 4);
+
+    const vehicleRows = await db.prepare('SELECT data FROM app_vehicles ORDER BY position').all<{ data: string }>();
+    const vehicles = vehicleRows.results.map((row) => JSON.parse(row.data) as Row);
+
+    const scoredVehicles = vehicles
+      .filter((v) => v.status === 'active')
+      .map((vehicle) => {
+        const specs = vehicle.specs || {};
+        const vBrand = String(specs.brand || '').toLowerCase();
+        const vCategory = String(vehicle.category || '').toLowerCase();
+        const vFuel = String(specs.fuel || '').toLowerCase();
+        let collabRaw = 0;
+        let peerMatchCount = 0;
+
+        for (const { peer, similarity } of activePeers) {
+          const clickIdx = peer.clickedVehicleIds.indexOf(vehicle.id);
+          if (clickIdx !== -1) {
+            const rankWeight = Math.max(0.5, 1.0 - clickIdx * 0.12);
+            collabRaw += similarity * 35 * rankWeight;
+            peerMatchCount++;
+          } else {
+            const peerLikesBrand = peer.preferredBrands.some((b) => b.toLowerCase() === vBrand);
+            const peerLikesCat = peer.preferredCategories.some((c) => c.toLowerCase() === vCategory);
+            if (peerLikesBrand && peerLikesCat) {
+              collabRaw += similarity * 14;
+            } else if (peerLikesBrand || peerLikesCat) {
+              collabRaw += similarity * 7;
+            }
+          }
+        }
+
+        const brandMatch = profile.preferredBrands.some((b) => vBrand.includes(b.toLowerCase()));
+        const categoryMatch = profile.preferredCategories.some((c) => vCategory === c.toLowerCase());
+        const fuelMatch = profile.preferredFuels.some((f) => vFuel === f.toLowerCase());
+        const priceMatch =
+          profile.avgPriceSeen > 0 && Math.abs(vehicle.price - profile.avgPriceSeen) / profile.avgPriceSeen <= 0.3;
+        const powerHP = Number(specs.powerHP) || 0;
+        const powerMatch =
+          profile.avgPowerSeen > 0 && Math.abs(powerHP - profile.avgPowerSeen) / profile.avgPowerSeen <= 0.25;
+
+        let contentRaw = 0;
+        if (brandMatch) contentRaw += 18;
+        if (categoryMatch) contentRaw += 16;
+        if (fuelMatch) contentRaw += 9;
+        if (priceMatch) contentRaw += 12;
+        if (powerMatch) contentRaw += 10;
+
+        const alreadyClicked = profile.clickedVehicleIds.includes(vehicle.id);
+        const discoveryBonus = hasHistory && !alreadyClicked ? 7 : 0;
+        const popularityBonus = Math.min(8, Math.round((vehicle.viewsCount || 0) / 500));
+        const totalScore = Math.min(99, Math.max(60, Math.round(48 + collabRaw * 0.72 + contentRaw * 0.65 + discoveryBonus + popularityBonus)));
+
+        let aiRationale = '';
+        if (peerMatchCount > 0 && (brandMatch || categoryMatch)) {
+          aiRationale = `Recommandé par ${peerMatchCount} profil(s) aux recherches similaires (${specs.brand}, ${vehicle.category}).`;
+        } else if (peerMatchCount > 0) {
+          aiRationale = `Plébiscité par ${peerMatchCount} acheteur(s) partageant vos centres d'intérêt.`;
+        } else if (brandMatch && categoryMatch) {
+          aiRationale = `Correspond à votre intérêt marqué pour les ${vehicle.category}s ${specs.brand}.`;
+        } else if (priceMatch) {
+          aiRationale = `Cohérent avec votre budget moyen consulté et les tendances collaboratives.`;
+        } else {
+          aiRationale = `Sélection collaborative populaire auprès des utilisateurs au profil proche.`;
+        }
+
+        return {
+          vehicle,
+          matchScore: totalScore,
+          aiRationale,
+          badgeText: `${totalScore}% Affinité`,
+          peerMatchCount,
+          collaborativeScore: Math.round(collabRaw),
+          contentScore: Math.round(contentRaw),
+          matchFactors: {
+            brandMatch,
+            categoryMatch,
+            priceMatch,
+            powerMatch,
+            fuelMatch,
+            peerClicked: peerMatchCount > 0,
+          },
+        };
+      });
+
+    scoredVehicles.sort((a, b) =>
+      b.matchScore !== a.matchScore
+        ? b.matchScore - a.matchScore
+        : (b.vehicle.viewsCount || 0) - (a.vehicle.viewsCount || 0)
+    );
+
+    const recommendations = scoredVehicles.slice(0, requestedLimit);
+    const primaryPref =
+      profile.preferredBrands[0] && profile.preferredCategories[0]
+        ? `${profile.preferredBrands[0]} · ${profile.preferredCategories[0]}`
+        : profile.preferredBrands[0] || profile.preferredCategories[0] || 'Catalogue Prestige';
+    const budgetPref =
+      profile.avgPriceSeen > 0 ? `~${profile.avgPriceSeen.toLocaleString('fr-FR')} €` : 'Tous budgets';
+    const powerPref = profile.avgPowerSeen > 0 ? `~${profile.avgPowerSeen} ch` : 'Toutes puissances';
+    const aiPersonaSummary = hasHistory
+      ? `Filtrage collaboratif actif sur ${peerEntries.length + 1} profils · Intérêts détectés : ${primaryPref}`
+      : `Recommandations collaboratives basées sur ${peerEntries.length} profils acheteurs actifs`;
+
+    return json({
+      recommendations,
+      insights: {
+        primaryPreference: primaryPref,
+        budgetPreference: budgetPref,
+        powerPreference: powerPref,
+        recommendedCount: recommendations.length,
+        aiPersonaSummary,
+      },
+      algorithm: 'collaborative_filtering',
+      totalProfilesAnalyzed: peerEntries.length + 1,
+      matchedPeerCount: activePeers.length,
+    });
+  } catch (err) {
+    console.error('Error in collaborative recommendations:', err);
+    return json({ error: 'Erreur lors du calcul des recommandations collaboratives.' }, 500);
+  }
+}
+
 // ==================== MESSAGERIE ====================
 
 interface ChatUser {
@@ -1358,6 +1605,9 @@ export async function handleSocialRoute(
   }
   if (path === '/api/user-interests' || path.startsWith('/api/user-interests/')) {
     return handleUserInterests(request, env, url);
+  }
+  if (path === '/api/recommendations/collaborative') {
+    return handleCollaborativeRecommendations(request, env, url);
   }
   if (path === '/api/chat' || path.startsWith('/api/chat/')) {
     return handleChat(request, env, url, ctx);
