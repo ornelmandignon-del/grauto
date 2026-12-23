@@ -247,4 +247,41 @@ describe('routes IA sans GEMINI_API_KEY', () => {
     assert.equal(payload.targetVehicle.id, 'veh-test-2');
     assert.equal(payload.suggestedVehicles.length, 2);
   });
+
+  test('la clé Gemini d’exemple MY_GEMINI_API_KEY garde le repli sur les trois routes IA', async () => {
+    const env = { ...makeEnv(), GEMINI_API_KEY: 'MY_GEMINI_API_KEY' };
+
+    let res = await call(env, 'POST', '/api/ai/pitch', {
+      token: ADMIN_TOKEN,
+      body: {
+        brand: 'Peugeot',
+        model: '208',
+        year: 2021,
+        mileage: 30000,
+        fuel: 'Essence',
+        transmission: 'Manuelle',
+        powerHP: 100,
+        color: 'Rouge',
+        features: ['GPS'],
+      },
+    });
+    assert.equal(res.status, 200);
+    let payload = await res.json();
+    assert.match(payload.pitch, /Exceptionnelle Peugeot 208/);
+
+    res = await call(env, 'POST', '/api/ai/recommendations', { body: { limit: 2 } });
+    assert.equal(res.status, 200);
+    payload = await res.json();
+    assert.equal(payload.recommendations.length, 2);
+    assert.equal(payload.recommendations[0].matchScore, 98);
+    assert.equal(typeof payload.aiPersonaSummary, 'string');
+
+    res = await call(env, 'POST', '/api/ai/chatbot', { body: { message: 'Bonjour', selectedVehicleId: 'veh-test-1' } });
+    assert.equal(res.status, 200);
+    payload = await res.json();
+    assert.match(payload.reply, /assistant d'information GRAUTOMOBILE/);
+    assert.equal(payload.answer, payload.reply);
+    assert.equal(payload.invoiceReady, false);
+    assert.equal(payload.targetVehicle.id, 'veh-test-1');
+  });
 });
